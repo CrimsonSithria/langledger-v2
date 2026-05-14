@@ -162,6 +162,14 @@ async def append_event(
         # Skipped for NullAnchor (dev mode). Errors here NEVER fail the request —
         # PG is authoritative for "accepted", anchor is the additional integrity
         # layer that can be retried.
+        #
+        # KNOWN ASYMMETRY (dual-write hazard): the inverse direction — anchor
+        # write succeeds, then the outer session commit (in get_session) fails —
+        # would leave an orphaned on-chain record with NO PG row, and the
+        # retry-worker scan for status='pending' would not catch it because
+        # there's no PG row to scan. A reconciliation worker that walks the
+        # anchor chain back to the most recent matching PG event is needed
+        # before going to production. Tracked as Phase 7 hardening.
         anchor_pending = False
         if anchor is not None and anchor.name != "none":
             try:
@@ -177,9 +185,10 @@ async def append_event(
                     transaction_id=receipt.transaction_id,
                     block_number=receipt.block_number,
                     sequence_number=receipt.sequence_number,
-                    consensus_timestamp=receipt.consensus_timestamp,
-                    gas_cost_wei=receipt.gas_cost_wei,
-                    payload_hash=payload_hash,
+                    anchored_at=receipt.consensus_timestamp,
+                    gas_cost=receipt.gas_cost_wei,
+                    anchored_hash=payload_hash,
+                    status="confirmed",
                 ))
                 await session.flush()
             except AnchorBackendUnavailable as e:
