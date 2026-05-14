@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..db.schema import Event, HashChain
+from ..dependencies import get_anchor
 from ..models.event import (
     BatchIngestResponse,
     CanonicalEvent,
@@ -32,10 +33,11 @@ router = APIRouter(prefix="/v1/events", tags=["events"])
 async def ingest_event(
     event: CanonicalEvent,
     session: AsyncSession = Depends(get_session),
+    anchor=Depends(get_anchor),
 ) -> EventIngestResponse:
     """Ingest a single event."""
     try:
-        response = await append_event(session, event)
+        response = await append_event(session, event, anchor=anchor)
     except DuplicateEventError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     await broadcast_event({
@@ -44,6 +46,7 @@ async def ingest_event(
         "trace_id": event.trace_id,
         "chain_index": response.chain_index,
         "payload_hash": response.payload_hash,
+        "anchor_pending": response.anchor_pending,
     })
     return response
 
@@ -52,11 +55,12 @@ async def ingest_event(
 async def ingest_events_batch(
     events: list[CanonicalEvent],
     session: AsyncSession = Depends(get_session),
+    anchor=Depends(get_anchor),
 ) -> BatchIngestResponse:
     """Ingest a batch of events. Per-event errors are surfaced but don't fail the batch."""
     if len(events) > 1000:
         raise HTTPException(status_code=413, detail="batch size limit is 1000 events")
-    results, errors = await append_event_batch(session, events)
+    results, errors = await append_event_batch(session, events, anchor=anchor)
     for r in results:
         await broadcast_event({
             "type": "event.ingested",

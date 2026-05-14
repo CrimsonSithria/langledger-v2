@@ -1,16 +1,26 @@
-"""Chain orchestration: hash -> lock -> tip -> link -> persist."""
+"""Chain orchestration: hash -> lock -> tip -> link -> persist -> anchor."""
 from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db.schema import Event, HashChain
+from anchors.common.interface import (
+    AnchorBackendError,
+    AnchorBackendIntegrityError,
+    AnchorBackendUnavailable,
+)
+
+from ..db.schema import AnchorRecord, Event, HashChain
 from ..models.event import CanonicalEvent, EventIngestResponse
 from .hashchain import GENESIS_HASH, compute_chain_hash, compute_payload_hash
+
+if TYPE_CHECKING:
+    from anchors.common.interface import AnchorBackend
 
 logger = logging.getLogger(__name__)
 
@@ -63,18 +73,29 @@ async def get_chain_tip(session: AsyncSession, tenant_id: str) -> tuple[str, int
 async def append_event(
     session: AsyncSession,
     event: CanonicalEvent,
+    anchor: "AnchorBackend | None" = None,
 ) -> EventIngestResponse:
     """
-    Append a single event to the chain, atomically.
+    Append a single event to the chain, atomically. If an anchor backend is
+    provided and is not the NullAnchor, also dual-write the payload hash to
+    the on-chain anchor.
+
+    Anchor dual-write semantics:
+    - If anchor write succeeds: persist AnchorRecord row and return anchor_pending=False
+    - If AnchorBackendUnavailable: PG write succeeds, no anchor row, return
+      anchor_pending=True. A retry worker will pick this up later.
+    - If AnchorBackendIntegrityError: PG write succeeds, no anchor row, log
+      critical (this indicates the on-chain state has diverged from PG and
+      requires operator attention). Return anchor_pending=True.
+    - PG persistence is authoritative for "event accepted"; anchor is the
+      additional integrity layer. Never fail the request because of anchor
+      issues — that would lose events during transient outages.
 
     Concurrency: serialized per-tenant by both (a) in-process asyncio.Lock and
-    (b) row-level SELECT FOR UPDATE on the current chain tip in PG. Either alone is
-    sufficient; both together makes single-replica throughput high while keeping
-    correctness across replicas.
+    (b) row-level SELECT FOR UPDATE on the current chain tip in PG.
 
     Idempotency: if an event with the same (trace_id, span_id) already exists,
-    raises DuplicateEventError. Caller decides whether to return the existing event
-    or 409.
+    raises DuplicateEventError.
     """
     tenant_id = event.tenant_id
     lock = _tenant_locks[tenant_id]
@@ -137,18 +158,65 @@ async def append_event(
                 f"was inserted concurrently"
             ) from e
 
+        # Layer 3: anchor backend dual-write.
+        # Skipped for NullAnchor (dev mode). Errors here NEVER fail the request —
+        # PG is authoritative for "accepted", anchor is the additional integrity
+        # layer that can be retried.
+        anchor_pending = False
+        if anchor is not None and anchor.name != "none":
+            try:
+                receipt = await anchor.write_hash(
+                    str(event.event_id),
+                    payload_hash,
+                    prev_chain_hash,
+                    tenant_id,
+                )
+                session.add(AnchorRecord(
+                    event_id=event.event_id,
+                    backend=anchor.name,
+                    transaction_id=receipt.transaction_id,
+                    block_number=receipt.block_number,
+                    sequence_number=receipt.sequence_number,
+                    consensus_timestamp=receipt.consensus_timestamp,
+                    gas_cost_wei=receipt.gas_cost_wei,
+                    payload_hash=payload_hash,
+                ))
+                await session.flush()
+            except AnchorBackendUnavailable as e:
+                logger.warning(
+                    "anchor.unavailable event_id=%s backend=%s err=%s — "
+                    "event persisted to PG, will retry anchoring",
+                    event.event_id, anchor.name, e,
+                )
+                anchor_pending = True
+            except AnchorBackendIntegrityError as e:
+                # On-chain state has diverged from PG. Operator must investigate.
+                logger.critical(
+                    "anchor.integrity_violation event_id=%s backend=%s err=%s — "
+                    "PG and anchor chain are out of sync",
+                    event.event_id, anchor.name, e,
+                )
+                anchor_pending = True
+            except AnchorBackendError as e:
+                logger.error(
+                    "anchor.write_failed event_id=%s backend=%s err=%s",
+                    event.event_id, anchor.name, e,
+                )
+                anchor_pending = True
+
         return EventIngestResponse(
             event_id=event.event_id,
             chain_index=chain_index,
             payload_hash=payload_hash,
             chain_hash=chain_hash,
-            anchor_pending=False,  # Phase 2 will populate this
+            anchor_pending=anchor_pending,
         )
 
 
 async def append_event_batch(
     session: AsyncSession,
     events: list[CanonicalEvent],
+    anchor: "AnchorBackend | None" = None,
 ) -> tuple[list[EventIngestResponse], list[dict]]:
     """
     Append a batch of events. Returns (results, errors). Order is preserved.
@@ -165,7 +233,7 @@ async def append_event_batch(
     for ev in events:
         try:
             async with session.begin_nested():
-                response = await append_event(session, ev)
+                response = await append_event(session, ev, anchor=anchor)
             results.append(response)
         except DuplicateEventError as e:
             errors.append({

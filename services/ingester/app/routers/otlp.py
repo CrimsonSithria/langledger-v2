@@ -10,6 +10,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from fastapi.responses import Response
 
 from ..db import get_session
+from ..dependencies import get_anchor
 from ..services.chain_backend import append_event, DuplicateEventError
 from ..services.otlp_normalizer import _attr_dict, normalize_span
 from .ws import broadcast_event
@@ -23,6 +24,7 @@ async def ingest_otlp_traces(
     request: Request,
     content_type: str | None = Header(default="application/x-protobuf"),
     session: AsyncSession = Depends(get_session),
+    anchor=Depends(get_anchor),
 ) -> Response:
     body = await request.body()
 
@@ -54,7 +56,7 @@ async def ingest_otlp_traces(
                     continue
                 try:
                     async with session.begin_nested():
-                        response = await append_event(session, event)
+                        response = await append_event(session, event, anchor=anchor)
                     accepted += 1
                     await broadcast_event({
                         "type": "event.ingested",

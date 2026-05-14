@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 # Ensure repo root is on sys.path so `services.ingester.app...` imports resolve.
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from anchors.common.null import NullAnchor  # noqa: E402
 from services.ingester.app.db import get_session  # noqa: E402
 from services.ingester.app.db import schema  # noqa: E402, F401 — registers tables on Base.metadata
 from services.ingester.app.db.base import Base  # noqa: E402
@@ -23,8 +24,12 @@ TEST_DATABASE_URL = os.getenv(
 )
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture
 async def engine():
+    """Function-scoped engine: each test gets a fresh asyncpg pool bound to
+    its own event loop. Session-scoping the engine causes asyncpg to attach
+    futures to the session loop while tests run on per-function loops, which
+    raises "got Future attached to a different loop"."""
     eng = create_async_engine(TEST_DATABASE_URL, echo=False)
     try:
         async with eng.connect() as conn:
@@ -36,8 +41,6 @@ async def engine():
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield eng
-    async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
     await eng.dispose()
 
 
@@ -59,6 +62,9 @@ async def app(db_session):
         yield db_session
 
     application.dependency_overrides[get_session] = _override_get_session
+    # The lifespan normally builds app.state.anchor; in tests we skip lifespan
+    # (ASGITransport doesn't run it by default) so set it manually.
+    application.state.anchor = NullAnchor()
     return application
 
 

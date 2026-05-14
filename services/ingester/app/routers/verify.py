@@ -8,8 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from anchors.common.interface import AnchorBackendError, AnchorBackendUnavailable
+
 from ..db import get_session
 from ..db.schema import Event, HashChain
+from ..dependencies import get_anchor
 from ..models.event import CanonicalEvent, EventType
 from ..models.verification import (
     ChainVerificationResult,
@@ -99,12 +102,21 @@ async def verify_chain(
 async def verify_event(
     event_id: UUID,
     session: AsyncSession = Depends(get_session),
+    anchor=Depends(get_anchor),
 ) -> VerificationResult:
     """3/4-layer verification.
 
-    Phase 1: only Layers 1 (content) and 2 (chain link) are checked.
-    Layer 3 (anchor) and Layer 4 (public Merkle) are None until anchor
-    backends are wired in Phase 2+.
+    Layer 1: content (recompute payload_hash from stored fields).
+    Layer 2: chain link (verify chain_hash from prev_hash + payload_hash).
+    Layer 3: anchor backend (query the on-chain record).
+    Layer 4: public Merkle anchor — wired in Phase 6.
+
+    is_valid logic:
+      - ANCHOR_BACKEND=none: dev_mode=True, is_valid = L1 AND L2.
+      - ANCHOR_BACKEND=fabric|hedera|ethl2: is_valid = L1 AND L2 AND L3
+        (anchor-authoritative).
+      - Layer 3 unavailable: is_valid=False with layer_3_anchor.error set,
+        so transient backend outage never silently passes.
     """
     stmt = (
         select(Event, HashChain)
@@ -153,17 +165,63 @@ async def verify_event(
         },
     )
 
-    is_valid = layer_1.valid and layer_2.valid
+    # Layer 3: anchor backend
+    layer_3: LayerResult | None = None
+    dev_mode = anchor.name == "none"
+    if not dev_mode:
+        try:
+            anchor_result = await anchor.verify(
+                str(ev.event_id), recomputed_payload_hash, ev.tenant_id
+            )
+            layer_3 = LayerResult(
+                valid=anchor_result.match and anchor_result.found,
+                error=(
+                    None
+                    if (anchor_result.match and anchor_result.found)
+                    else (
+                        "anchor not found"
+                        if not anchor_result.found
+                        else "anchor hash mismatch"
+                    )
+                ),
+                detail={
+                    "stored_hash": anchor_result.stored_hash,
+                    "expected": anchor_result.expected_hash,
+                    "backend": anchor_result.backend,
+                },
+            )
+        except AnchorBackendUnavailable as e:
+            layer_3 = LayerResult(
+                valid=False,
+                error=f"anchor backend unavailable: {e}",
+                detail={"backend": anchor.name, "retryable": True},
+            )
+        except AnchorBackendError as e:
+            layer_3 = LayerResult(
+                valid=False,
+                error=f"anchor backend error: {e}",
+                detail={"backend": anchor.name},
+            )
+
+    # is_valid: anchor-authoritative when backend is enabled
+    if dev_mode:
+        is_valid = layer_1.valid and layer_2.valid
+    else:
+        is_valid = (
+            layer_1.valid
+            and layer_2.valid
+            and (layer_3 is not None and layer_3.valid)
+        )
 
     return VerificationResult(
         event_id=ev.event_id,
         is_valid=is_valid,
         layer_1_content=layer_1,
         layer_2_chain=layer_2,
-        layer_3_anchor=None,
+        layer_3_anchor=layer_3,
         layer_4_public_merkle=None,
-        dev_mode=True,
-        anchor_backend=None,
+        dev_mode=dev_mode,
+        anchor_backend=anchor.name if not dev_mode else None,
         pending_public_anchor=False,
         verified_at=datetime.now(timezone.utc),
     )

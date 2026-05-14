@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from anchors.common.registry import get_anchor_backend
+
 from .config import get_settings
 from .routers import events, otlp, verify, ws
 
@@ -35,8 +37,21 @@ async def lifespan(app: FastAPI):
     _configure_logging(settings.langledger_log_level)
     log = structlog.get_logger("langledger.startup")
     log.info("ingester.start", env=settings.langledger_env, anchor_backend=settings.anchor_backend)
-    yield
-    log.info("ingester.stop")
+    # Build the anchor backend once at startup and expose via app.state.
+    # Routers/services read it via app.state.anchor or via Depends.
+    anchor = get_anchor_backend(settings.anchor_backend)
+    app.state.anchor = anchor
+    log.info("anchor.ready", backend=anchor.name)
+    try:
+        yield
+    finally:
+        log.info("ingester.stop")
+        aclose = getattr(anchor, "aclose", None)
+        if aclose is not None:
+            try:
+                await aclose()
+            except Exception:
+                log.warning("anchor.close_failed", backend=anchor.name)
 
 
 def create_app() -> FastAPI:
