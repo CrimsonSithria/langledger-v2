@@ -125,7 +125,7 @@ class LangledgerHook:
 
     # --------- emit ---------
 
-    def _emit(
+    async def _emit(
         self,
         *,
         event_type: str,
@@ -142,7 +142,10 @@ class LangledgerHook:
             meta.update(extra_metadata)
         et = self.event_type_override.get(event_type, event_type)
         try:
-            self.client.ingest(
+            # Hooks are async — must use aingest, otherwise sync httpx blocks
+            # the asyncio event loop for every hook event (tens to hundreds
+            # of ms each), stalling the entire agent's I/O.
+            await self.client.aingest(
                 trace_id=trace_id,
                 span_id=span_id,
                 parent_span_id=parent_span_id,
@@ -188,7 +191,7 @@ class LangledgerHook:
             self._set_last_span(session_id, span_id)
             # Emit a pre-event so the call is durably recorded even if the
             # agent crashes before PostToolUse fires.
-            self._emit(
+            await self._emit(
                 event_type="tool_call",
                 trace_id=trace_id,
                 span_id=span_id,
@@ -234,7 +237,7 @@ class LangledgerHook:
             self._set_last_span(session_id, span_id)
 
             output_payload: dict[str, Any] = {"_phase": "post", "tool_response": tool_response}
-            self._emit(
+            await self._emit(
                 event_type="tool_call",
                 trace_id=trace_id,
                 span_id=span_id,
@@ -266,7 +269,7 @@ class LangledgerHook:
             self._set_last_span(session_id, span_id)
             prompt = input_data.get("prompt", "")
             input_payload = {"prompt": prompt} if self.capture_full_input else {"prompt_len": len(prompt)}
-            self._emit(
+            await self._emit(
                 event_type="llm_call",
                 trace_id=trace_id,
                 span_id=span_id,
@@ -301,7 +304,7 @@ class LangledgerHook:
                 k: v for k, v in input_data.items()
                 if k not in {"transcript_path", "cwd"}
             }
-            self._emit(
+            await self._emit(
                 event_type="agent_decision",
                 trace_id=trace_id,
                 span_id=span_id,
@@ -313,6 +316,21 @@ class LangledgerHook:
                     "session_id": session_id,
                 },
             )
+            # Evict per-session state on terminal events so long-lived
+            # daemons (running many sessions) don't accumulate unbounded
+            # entries in our internal dicts.
+            if hook_event_name in {"Stop", "SubagentStop"}:
+                key = session_id or "_default"
+                self._trace_by_session.pop(key, None)
+                self._last_span_by_session.pop(key, None)
+                # Sweep any stranded tool calls for this session (cancelled
+                # mid-execution, timeout, crash).
+                stranded = [
+                    tid for tid, v in self._open_tool_calls.items()
+                    if v.get("session_id") == session_id
+                ]
+                for tid in stranded:
+                    self._open_tool_calls.pop(tid, None)
         except Exception as e:
             logger.warning("agent_event hook failure: %s", e)
         return {}
