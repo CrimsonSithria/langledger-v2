@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: langledger-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-langledger}
+      POSTGRES_USER: ${POSTGRES_USER:-langledger}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-langledger}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-langledger} -d ${POSTGRES_DB:-langledger}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [langledger_net]
+
+  ingester:
+    build:
+      context: ../..
+      dockerfile: services/ingester/Dockerfile
+    container_name: langledger-ingester
+    restart: unless-stopped
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${INGESTER_PORT:-8000}:8000"
+    networks: [langledger_net]
+
+  # dashboard: TODO Phase 1 — operator dashboard (Next.js, authenticated)
+  # auditor-portal: TODO Phase 5 — public auditor portal (React, redacted)
+
+volumes:
+  postgres_data: {}
+
+networks:
+  langledger_net:
+    driver: bridge
