@@ -24,13 +24,13 @@ async def test_null_write_returns_empty_receipt():
 @pytest.mark.asyncio
 async def test_null_get_returns_none():
     backend = NullAnchor()
-    assert await backend.get_hash("anything") is None
+    assert await backend.get_hash("anything", "default") is None
 
 
 @pytest.mark.asyncio
 async def test_null_verify_returns_no_match():
     backend = NullAnchor()
-    v = await backend.verify("ev-1", "a"*64)
+    v = await backend.verify("ev-1", "a"*64, "default")
     assert v.match is False
     assert v.found is False
 

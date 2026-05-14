@@ -61,18 +61,27 @@ class AnchorBackend(Protocol):
         """
         ...
 
-    async def get_hash(self, event_id: str) -> AnchorRecord | None:
-        """Retrieve the anchored record for event_id, or None if not anchored."""
+    async def get_hash(self, event_id: str, tenant_id: str) -> AnchorRecord | None:
+        """Retrieve the anchored record for (tenant_id, event_id), or None if not anchored.
+
+        tenant_id is required because tenant-scoped backends (e.g. Fabric) use it
+        as part of the composite key. Backends that don't need it (e.g. EthL2)
+        may ignore the parameter.
+        """
         ...
 
     async def get_head(self, tenant_id: str) -> AnchorHead:
         """Get the current chain head for a tenant. Genesis: all zeros."""
         ...
 
-    async def verify(self, event_id: str, expected_hash: str) -> AnchorVerification:
+    async def verify(
+        self, event_id: str, expected_hash: str, tenant_id: str
+    ) -> AnchorVerification:
         """
         Independently verify that the anchored hash matches expected_hash.
         Does NOT trust internal state — queries the backend afresh.
+
+        tenant_id is required for tenant-scoped backends (see get_hash).
         """
         ...
 

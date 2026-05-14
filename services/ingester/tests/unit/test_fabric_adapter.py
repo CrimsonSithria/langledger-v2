@@ -84,15 +84,15 @@ async def test_write_hash_integrity_violation_raises(adapter: FabricAnchor) -> N
 @pytest.mark.asyncio
 @respx.mock
 async def test_query_hash_not_found_returns_none(adapter: FabricAnchor) -> None:
-    respx.get(QUERY_HASH).mock(return_value=Response(404, text="not found"))
-    record = await adapter._query_hash("default", "ev-missing")
+    respx.post(QUERY_HASH).mock(return_value=Response(404, text="not found"))
+    record = await adapter.get_hash("ev-missing", "default")
     assert record is None
 
 
 @pytest.mark.asyncio
 @respx.mock
 async def test_query_hash_returns_record(adapter: FabricAnchor) -> None:
-    respx.get(QUERY_HASH).mock(
+    respx.post(QUERY_HASH).mock(
         return_value=Response(
             200,
             json={
@@ -108,7 +108,7 @@ async def test_query_hash_returns_record(adapter: FabricAnchor) -> None:
             },
         )
     )
-    record = await adapter._query_hash("default", "ev-1")
+    record = await adapter.get_hash("ev-1", "default")
     assert record is not None
     assert record.event_id == "ev-1"
     assert record.payload_hash == "a" * 64
@@ -120,7 +120,7 @@ async def test_query_hash_returns_record(adapter: FabricAnchor) -> None:
 @pytest.mark.asyncio
 @respx.mock
 async def test_verify_with_tenant_match_true(adapter: FabricAnchor) -> None:
-    respx.get(QUERY_VERIFY).mock(
+    respx.post(QUERY_VERIFY).mock(
         return_value=Response(
             200,
             json={
@@ -133,7 +133,7 @@ async def test_verify_with_tenant_match_true(adapter: FabricAnchor) -> None:
             },
         )
     )
-    v = await adapter._verify_with_tenant("default", "ev-1", "a" * 64)
+    v = await adapter.verify("ev-1", "a" * 64, "default")
     assert v.found is True
     assert v.match is True
     assert v.stored_hash == "a" * 64
@@ -143,7 +143,7 @@ async def test_verify_with_tenant_match_true(adapter: FabricAnchor) -> None:
 @pytest.mark.asyncio
 @respx.mock
 async def test_verify_with_tenant_match_false(adapter: FabricAnchor) -> None:
-    respx.get(QUERY_VERIFY).mock(
+    respx.post(QUERY_VERIFY).mock(
         return_value=Response(
             200,
             json={
@@ -156,7 +156,7 @@ async def test_verify_with_tenant_match_false(adapter: FabricAnchor) -> None:
             },
         )
     )
-    v = await adapter._verify_with_tenant("default", "ev-1", "b" * 64)
+    v = await adapter.verify("ev-1", "b" * 64, "default")
     assert v.found is True
     assert v.match is False
     assert v.stored_hash == "a" * 64
@@ -165,12 +165,35 @@ async def test_verify_with_tenant_match_false(adapter: FabricAnchor) -> None:
 @pytest.mark.asyncio
 @respx.mock
 async def test_get_head_genesis_when_not_found(adapter: FabricAnchor) -> None:
-    respx.get(QUERY_HEAD).mock(return_value=Response(404, text="no head"))
+    respx.post(QUERY_HEAD).mock(return_value=Response(404, text="no head"))
     head = await adapter.get_head("default")
     assert head.tenant_id == "default"
     assert head.event_id is None
     assert head.payload_hash == "0" * 64
     assert head.chain_index == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_verify_propagates_unavailable_not_silent_match_false(adapter: FabricAnchor) -> None:
+    """SECURITY: FireFly being down must NOT be reported as match=False —
+    that would let a tampered event pass Layer 3 verification during an outage."""
+    from anchors.common.interface import AnchorBackendUnavailable
+    respx.post(QUERY_VERIFY).mock(side_effect=httpx.ConnectError("firefly down"))
+    with pytest.raises(AnchorBackendUnavailable):
+        await adapter.verify("ev-1", "a" * 64, "default")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_get_head_propagates_unavailable_not_silent_genesis(adapter: FabricAnchor) -> None:
+    """SECURITY: FireFly being down must NOT be reported as genesis state —
+    that would send wrong prev_hash on the next write_hash and cause
+    integrity-violation after retry."""
+    from anchors.common.interface import AnchorBackendUnavailable
+    respx.post(QUERY_HEAD).mock(side_effect=httpx.ConnectError("firefly down"))
+    with pytest.raises(AnchorBackendUnavailable):
+        await adapter.get_head("default")
 
 
 @pytest.mark.asyncio

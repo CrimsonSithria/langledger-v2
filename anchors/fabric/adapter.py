@@ -52,10 +52,17 @@ class FabricAnchor:
         self._headers = {"Content-Type": "application/json"}
         if auth_header:
             self._headers["Authorization"] = auth_header
+        # Single shared client — connection pool + keep-alive reuse across
+        # invoke/query calls. Must be aclose()'d when the adapter is shut down.
+        self._client = httpx.AsyncClient(timeout=self.timeout, headers=self._headers)
 
     @property
     def name(self) -> str:
         return "fabric"
+
+    async def aclose(self) -> None:
+        """Close the underlying HTTP client. Call from app shutdown."""
+        await self._client.aclose()
 
     def _api_base(self) -> str:
         return f"{self.firefly_url}/api/v1/namespaces/{self.namespace}/apis/{self.chaincode}"
@@ -65,18 +72,21 @@ class FabricAnchor:
         url = f"{self._api_base()}/invoke/{method}"
         body = {"input": args}
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self._headers) as client:
-                resp = await client.post(url, json=body)
+            resp = await self._client.post(url, json=body)
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteError) as e:
             raise AnchorBackendUnavailable(f"fabric/firefly unreachable: {e}") from e
         return self._handle_response(resp, method)
 
     async def _query(self, method: str, args: dict[str, Any]) -> dict[str, Any]:
-        """GET on /query/{method} — read methods."""
+        """POST to /query/{method} — read-only chaincode methods.
+
+        FireFly's contract API requires POST with a JSON body for query
+        endpoints (same shape as /invoke); GET is not supported.
+        """
         url = f"{self._api_base()}/query/{method}"
+        body = {"input": args}
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self._headers) as client:
-                resp = await client.get(url, params=args)
+            resp = await self._client.post(url, json=body)
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteError) as e:
             raise AnchorBackendUnavailable(f"fabric/firefly unreachable: {e}") from e
         return self._handle_response(resp, method)
@@ -135,17 +145,7 @@ class FabricAnchor:
             gas_cost_wei=None,
         )
 
-    async def get_hash(self, event_id: str) -> AnchorRecord | None:
-        # Protocol method without tenant_id: chains are tenant-scoped so we can't
-        # query Fabric for an event without the tenant. Caller should use
-        # _query_hash(tenant_id, event_id) instead.
-        logger.warning(
-            "FabricAnchor.get_hash called without tenant_id; "
-            "use verify() or call _query_hash(tenant_id, event_id) directly"
-        )
-        return None
-
-    async def _query_hash(self, tenant_id: str, event_id: str) -> AnchorRecord | None:
+    async def get_hash(self, event_id: str, tenant_id: str) -> AnchorRecord | None:
         try:
             result = await self._query(
                 "GetHash",
@@ -174,7 +174,12 @@ class FabricAnchor:
     async def get_head(self, tenant_id: str) -> AnchorHead:
         try:
             result = await self._query("GetChainHead", {"tenantID": tenant_id})
+        except AnchorBackendUnavailable:
+            # Backend down — caller must NOT treat as genesis or they'll send
+            # the wrong prev_hash on the next write and get an integrity violation.
+            raise
         except AnchorBackendError:
+            # Chaincode reports no head for tenant — return genesis.
             return AnchorHead(
                 tenant_id=tenant_id,
                 event_id=None,
@@ -196,23 +201,8 @@ class FabricAnchor:
             ),
         )
 
-    async def verify(self, event_id: str, expected_hash: str) -> AnchorVerification:
-        # Protocol method without tenant_id. Ingester verify endpoint should
-        # call _verify_with_tenant(tenant_id, event_id, expected_hash) instead.
-        logger.warning(
-            "FabricAnchor.verify called without tenant_id; "
-            "ingester should call _verify_with_tenant directly"
-        )
-        return AnchorVerification(
-            found=False,
-            stored_hash=None,
-            expected_hash=expected_hash,
-            match=False,
-            backend="fabric",
-        )
-
-    async def _verify_with_tenant(
-        self, tenant_id: str, event_id: str, expected_hash: str
+    async def verify(
+        self, event_id: str, expected_hash: str, tenant_id: str
     ) -> AnchorVerification:
         try:
             result = await self._query(
@@ -223,6 +213,12 @@ class FabricAnchor:
                     "expectedHash": expected_hash,
                 },
             )
+        except AnchorBackendUnavailable:
+            # CRITICAL: never convert a connectivity failure into match=False.
+            # That would let a tampered event pass Layer 3 verification during
+            # a transient FireFly outage. Caller must distinguish "unknown" from
+            # "verified mismatch".
+            raise
         except AnchorBackendError:
             return AnchorVerification(
                 found=False,
@@ -245,19 +241,22 @@ class FabricAnchor:
     async def healthcheck(self) -> bool:
         url = f"{self.firefly_url}/api/v1/status"
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(3.0)) as client:
-                resp = await client.get(url)
-                return resp.status_code == 200
+            resp = await self._client.get(url, timeout=httpx.Timeout(3.0))
+            return resp.status_code == 200
         except Exception:
             return False
 
 
 def _parse_iso(s: str) -> datetime:
-    """Parse ISO 8601 timestamp; tolerant of Z and +00:00 variants."""
+    """Parse a chaincode timestamp.
+
+    The protocol guarantees consensus_timestamp is from the chain, NOT local
+    wall-clock time. Silently substituting now() on parse failure would lie
+    about the integrity guarantee. Fail loud instead.
+    """
     if not s:
-        return datetime.now(timezone.utc)
-    s = s.replace("Z", "+00:00")
+        raise AnchorBackendError("chaincode returned empty timestamp")
     try:
-        return datetime.fromisoformat(s)
-    except Exception:
-        return datetime.now(timezone.utc)
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError as e:
+        raise AnchorBackendError(f"chaincode timestamp unparseable: {s!r}") from e

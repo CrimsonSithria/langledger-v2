@@ -34,7 +34,7 @@ class NullAnchor:
             consensus_timestamp=datetime.now(timezone.utc),
         )
 
-    async def get_hash(self, event_id: str) -> AnchorRecord | None:
+    async def get_hash(self, event_id: str, tenant_id: str) -> AnchorRecord | None:
         return None
 
     async def get_head(self, tenant_id: str) -> AnchorHead:
@@ -46,7 +46,9 @@ class NullAnchor:
             last_updated=datetime.now(timezone.utc),
         )
 
-    async def verify(self, event_id: str, expected_hash: str) -> AnchorVerification:
+    async def verify(
+        self, event_id: str, expected_hash: str, tenant_id: str
+    ) -> AnchorVerification:
         return AnchorVerification(
             found=False,
             stored_hash=None,
