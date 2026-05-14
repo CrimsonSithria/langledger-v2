@@ -53,7 +53,8 @@ async def ingest_otlp_traces(
                     rejected += 1
                     continue
                 try:
-                    response = await append_event(session, event)
+                    async with session.begin_nested():
+                        response = await append_event(session, event)
                     accepted += 1
                     await broadcast_event({
                         "type": "event.ingested",
@@ -70,6 +71,8 @@ async def ingest_otlp_traces(
 
     logger.info("OTLP traces ingested: accepted=%d rejected=%d", accepted, rejected)
 
-    # OTLP responds with protobuf ExportTraceServiceResponse
     resp = ExportTraceServiceResponse()
+    if rejected:
+        resp.partial_success.rejected_spans = rejected
+        resp.partial_success.error_message = f"{rejected} span(s) rejected"
     return Response(content=resp.SerializeToString(), media_type="application/x-protobuf")

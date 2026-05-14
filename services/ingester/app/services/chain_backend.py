@@ -4,7 +4,8 @@ import asyncio
 import logging
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db.schema import Event, HashChain
@@ -32,15 +33,22 @@ async def get_chain_tip(session: AsyncSession, tenant_id: str) -> tuple[str, int
     """
     Return (prev_chain_hash, next_chain_index) for the given tenant.
     Genesis: ("0"*64, 0).
-    Uses SELECT ... FOR UPDATE on hash_chain rows scoped to tenant - this is
-    the cross-process serialization guarantee.
+
+    Cross-process serialization is provided by a per-tenant PostgreSQL advisory
+    lock (`pg_advisory_xact_lock`). Advisory locks acquire unconditionally even
+    when the chain is empty, which closes the genesis race that pure SELECT
+    ... FOR UPDATE leaves open (no rows = no row locks).
     """
+    # Acquire per-tenant advisory lock for the lifetime of this transaction.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:tenant_id))"),
+        {"tenant_id": tenant_id},
+    )
     stmt = (
         select(HashChain.chain_hash, HashChain.chain_index)
         .where(HashChain.tenant_id == tenant_id)
         .order_by(HashChain.chain_index.desc())
         .limit(1)
-        .with_for_update()
     )
     result = await session.execute(stmt)
     row = result.first()
@@ -116,7 +124,15 @@ async def append_event(
         )
         session.add(chain_row)
 
-        await session.flush()  # surface UNIQUE violations before returning
+        try:
+            await session.flush()
+        except IntegrityError as e:
+            # Cross-replica race: another writer beat us to (trace_id, span_id)
+            # between our SELECT and our INSERT. Surface as DuplicateEventError.
+            raise DuplicateEventError(
+                f"event with trace_id={event.trace_id} span_id={event.span_id} "
+                f"was inserted concurrently"
+            ) from e
 
         return EventIngestResponse(
             event_id=event.event_id,
@@ -145,7 +161,8 @@ async def append_event_batch(
     errors: list[dict] = []
     for ev in events:
         try:
-            response = await append_event(session, ev)
+            async with session.begin_nested():
+                response = await append_event(session, ev)
             results.append(response)
         except DuplicateEventError as e:
             errors.append({

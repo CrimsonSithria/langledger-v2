@@ -14,6 +14,21 @@ from ..models.event import CanonicalEvent, EventType
 logger = logging.getLogger(__name__)
 
 
+def _any_value(val: Any) -> Any:
+    """Unpack a single OTLP AnyValue. Returns None for unsupported variants."""
+    if val.HasField("string_value"):
+        return val.string_value
+    if val.HasField("int_value"):
+        return val.int_value
+    if val.HasField("double_value"):
+        return val.double_value
+    if val.HasField("bool_value"):
+        return val.bool_value
+    if val.HasField("array_value"):
+        return [_any_value(v) for v in val.array_value.values]
+    return None
+
+
 def _attr_dict(attrs: list[Any] | None) -> dict[str, Any]:
     """Convert OTLP KeyValue list to a flat dict. Handles all AnyValue variants."""
     out: dict[str, Any] = {}
@@ -31,8 +46,9 @@ def _attr_dict(attrs: list[Any] | None) -> dict[str, Any]:
         elif val.HasField("bool_value"):
             out[key] = val.bool_value
         elif val.HasField("array_value"):
-            out[key] = [str(v) for v in val.array_value.values]
-        # kvlist / bytes intentionally not handled — log warning
+            out[key] = [_any_value(v) for v in val.array_value.values]
+        else:
+            logger.warning("OTLP attribute %r has unsupported AnyValue type, skipping", key)
     return out
 
 

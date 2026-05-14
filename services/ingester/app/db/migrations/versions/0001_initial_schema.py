@@ -52,8 +52,8 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
         sa.PrimaryKeyConstraint("event_id", name="pk_events"),
+        sa.UniqueConstraint("trace_id", "span_id", name="uq_events_trace_span"),
     )
-    op.create_index("idx_events_trace_span", "events", ["trace_id", "span_id"])
     op.create_index(
         "idx_events_tenant_time",
         "events",
@@ -162,5 +162,4 @@ def downgrade() -> None:
 
     op.drop_index("idx_events_tenant_type", table_name="events")
     op.drop_index("idx_events_tenant_time", table_name="events")
-    op.drop_index("idx_events_trace_span", table_name="events")
     op.drop_table("events")

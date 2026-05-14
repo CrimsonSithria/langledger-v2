@@ -23,6 +23,7 @@ from ..services.chain_backend import (
     append_event,
     append_event_batch,
 )
+from .ws import broadcast_event
 
 router = APIRouter(prefix="/v1/events", tags=["events"])
 
@@ -34,9 +35,17 @@ async def ingest_event(
 ) -> EventIngestResponse:
     """Ingest a single event."""
     try:
-        return await append_event(session, event)
+        response = await append_event(session, event)
     except DuplicateEventError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    await broadcast_event({
+        "type": "event.ingested",
+        "event_id": str(event.event_id),
+        "trace_id": event.trace_id,
+        "chain_index": response.chain_index,
+        "payload_hash": response.payload_hash,
+    })
+    return response
 
 
 @router.post("/batch", status_code=status.HTTP_200_OK, response_model=BatchIngestResponse)
@@ -48,6 +57,13 @@ async def ingest_events_batch(
     if len(events) > 1000:
         raise HTTPException(status_code=413, detail="batch size limit is 1000 events")
     results, errors = await append_event_batch(session, events)
+    for r in results:
+        await broadcast_event({
+            "type": "event.ingested",
+            "event_id": str(r.event_id),
+            "chain_index": r.chain_index,
+            "payload_hash": r.payload_hash,
+        })
     return BatchIngestResponse(
         accepted=len(results),
         rejected=len(errors),

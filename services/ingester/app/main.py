@@ -11,7 +11,13 @@ from .routers import events, otlp, verify, ws
 
 
 def _configure_logging(level: str) -> None:
-    logging.basicConfig(level=level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # force=True because uvicorn attaches handlers to the root logger before
+    # the lifespan starts; without force this call is a no-op.
+    logging.basicConfig(
+        force=True,
+        level=level.upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,

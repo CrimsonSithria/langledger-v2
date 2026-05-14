@@ -13,17 +13,24 @@ _lock = asyncio.Lock()
 
 
 async def broadcast_event(payload: dict[str, Any]) -> None:
-    """Best-effort broadcast. Failures are logged but do NOT abort other sends."""
+    """Best-effort broadcast. Failures are logged but do NOT abort other sends.
+
+    The lock is held only to snapshot the client set, NOT during sends — a slow
+    or hung client must not block other sends or new connection registrations.
+    """
     async with _lock:
-        dead: list[WebSocket] = []
-        for ws in _clients:
-            try:
-                await ws.send_json(payload)
-            except Exception as e:
-                logger.warning("ws send failed, dropping client: %s", e)
-                dead.append(ws)
-        for ws in dead:
-            _clients.discard(ws)
+        snapshot = list(_clients)
+    dead: list[WebSocket] = []
+    for ws in snapshot:
+        try:
+            await ws.send_json(payload)
+        except Exception as e:
+            logger.warning("ws send failed, dropping client: %s", e)
+            dead.append(ws)
+    if dead:
+        async with _lock:
+            for ws in dead:
+                _clients.discard(ws)
 
 
 @router.websocket("/ws/events")

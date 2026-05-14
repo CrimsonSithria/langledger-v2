@@ -63,7 +63,7 @@ class Event(Base):
     )
 
     __table_args__ = (
-        Index("idx_events_trace_span", "trace_id", "span_id"),
+        UniqueConstraint("trace_id", "span_id", name="uq_events_trace_span"),
         Index("idx_events_tenant_time", "tenant_id", sa_text("timestamp DESC")),
         Index("idx_events_tenant_type", "tenant_id", "event_type"),
     )
