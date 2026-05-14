@@ -93,7 +93,10 @@ async def app_with_stub(db_session):
 @pytest_asyncio.fixture
 async def client_with_stub(app_with_stub):
     transport = ASGITransport(app=app_with_stub)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    # Inject the dev-bypass API key so the auth middleware accepts ingest
+    # calls in this test fixture (parallel to the main `client` fixture).
+    headers = {"x-langledger-api-key": "ll-dev-change-me"}
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as ac:
         yield ac
 
 

@@ -62,7 +62,11 @@ async def test_reconciler_confirms_pending_row_when_anchor_recovers(engine, db_s
             event_id=ev_id, backend="fabric", anchored_hash="a" * 64,
             status="pending", retry_count=0, last_error="prior outage",
         )
-        s.add_all([ev, ch, ar])
+        s.add(ev)
+        await s.flush()
+        s.add(ch)
+        await s.flush()
+        s.add(ar)
         await s.commit()
 
     rec = AnchorReconciler(SessionLocal, FlakyAnchor(fail_n=0), poll_interval_seconds=99)
@@ -96,7 +100,11 @@ async def test_reconciler_bumps_retry_on_failure(engine, db_session):
             event_id=ev_id, backend="fabric", anchored_hash="c" * 64,
             status="pending", retry_count=0,
         )
-        s.add_all([ev, ch, ar])
+        s.add(ev)
+        await s.flush()
+        s.add(ch)
+        await s.flush()
+        s.add(ar)
         await s.commit()
 
     # Anchor still flaky — fails this tick too
@@ -130,7 +138,11 @@ async def test_reconciler_marks_failed_after_max_retries(engine):
             event_id=ev_id, backend="fabric", anchored_hash="e" * 64,
             status="pending", retry_count=2,  # already 2; max_retries=3 means next fail -> failed
         )
-        s.add_all([ev, ch, ar])
+        s.add(ev)
+        await s.flush()
+        s.add(ch)
+        await s.flush()
+        s.add(ar)
         await s.commit()
 
     rec = AnchorReconciler(SessionLocal, FlakyAnchor(fail_n=99), poll_interval_seconds=99, max_retries=3)
