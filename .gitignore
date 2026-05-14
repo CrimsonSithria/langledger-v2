@@ -1,0 +1,99 @@
+# ============================================================
+# LangLedger v2 — .gitignore
+# ============================================================
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+.venv/
+venv/
+env/
+*.egg-info/
+*.egg
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+pip-wheel-metadata/
+
+# ---------- Node ----------
+node_modules/
+dist/
+build/
+.next/
+.vite/
+.turbo/
+.parcel-cache/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# ---------- Go (Fabric chaincode) ----------
+anchors/fabric/chaincode/vendor/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# ---------- Solidity / Hardhat / Foundry ----------
+anchors/ethl2/artifacts/
+anchors/ethl2/cache/
+anchors/ethl2/out/
+anchors/ethl2/broadcast/
+anchors/ethl2/typechain/
+anchors/ethl2/typechain-types/
+
+# ---------- Editors ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+*.swn
+*~
+
+# ---------- OS ----------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ---------- Env ----------
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ---------- Docker / data ----------
+volumes/
+data/
+
+# ---------- Logs ----------
+logs/
+*.log
+
+# ---------- Secrets / keys ----------
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+anchor-credentials/
+hedera-keys/
+ethl2-keys/
+fabric-credentials/
