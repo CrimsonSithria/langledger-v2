@@ -184,10 +184,21 @@ class LangledgerClient:
         return self._client.get(f"{self.url}/health").json()
 
     # ---------- Public read API ----------
+    #
+    # Read helpers wrap transport faults as NetworkError so callers always see
+    # the same exception contract as the write path. Read failures are not
+    # silently swallowed (no fail_mode policy applies here) — a caller doing
+    # client.get_event(id) NEEDS to know if the read failed; returning None
+    # would hide it. So we always raise.
+
+    _TRANSPORT_EXC = (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteError, httpx.ConnectTimeout)
 
     def get_event(self, event_id: str | UUID) -> dict[str, Any]:
-        """GET /v1/events/{event_id}. Raises IngestError on non-2xx."""
-        resp = self._client.get(f"{self.url}/v1/events/{event_id}")
+        """GET /v1/events/{event_id}. Raises IngestError on non-2xx, NetworkError on transport fault."""
+        try:
+            resp = self._client.get(f"{self.url}/v1/events/{event_id}")
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
     def list_events(
@@ -207,27 +218,43 @@ class LangledgerClient:
             params["trace_id"] = trace_id
         if event_type is not None:
             params["event_type"] = event_type
-        resp = self._client.get(f"{self.url}/v1/events", params=params)
+        try:
+            resp = self._client.get(f"{self.url}/v1/events", params=params)
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
     def verify_event(self, event_id: str | UUID) -> dict[str, Any]:
         """GET /v1/verify/{event_id}. Returns the full 4-layer verification result."""
-        resp = self._client.get(f"{self.url}/v1/verify/{event_id}")
+        try:
+            resp = self._client.get(f"{self.url}/v1/verify/{event_id}")
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
-    def verify_chain(self, tenant_id: str = "default") -> dict[str, Any]:
-        """GET /v1/verify/chain?tenant_id=..."""
-        resp = self._client.get(f"{self.url}/v1/verify/chain", params={"tenant_id": tenant_id})
+    def verify_chain(self, tenant_id: str | None = None) -> dict[str, Any]:
+        """GET /v1/verify/chain. Defaults to self.default_tenant_id if not specified."""
+        tid = tenant_id or self.default_tenant_id
+        try:
+            resp = self._client.get(f"{self.url}/v1/verify/chain", params={"tenant_id": tid})
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
     # ---------- Public read API (async) ----------
 
     async def aget_event(self, event_id: str | UUID) -> dict[str, Any]:
-        resp = await self._async_client.get(f"{self.url}/v1/events/{event_id}")
+        try:
+            resp = await self._async_client.get(f"{self.url}/v1/events/{event_id}")
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
     async def averify_event(self, event_id: str | UUID) -> dict[str, Any]:
-        resp = await self._async_client.get(f"{self.url}/v1/verify/{event_id}")
+        try:
+            resp = await self._async_client.get(f"{self.url}/v1/verify/{event_id}")
+        except self._TRANSPORT_EXC as e:
+            raise NetworkError(str(e)) from e
         return self._handle_response(resp)
 
     # ---------- Async ----------

@@ -198,6 +198,14 @@ async def append_event(
                     event.event_id, anchor.name, e,
                 )
                 anchor_pending = True
+                session.add(AnchorRecord(
+                    event_id=event.event_id,
+                    backend=anchor.name,
+                    anchored_hash=payload_hash,
+                    status="pending",
+                    last_error=str(e)[:500],
+                ))
+                await session.flush()
             except AnchorBackendIntegrityError as e:
                 # On-chain state has diverged from PG. Operator must investigate.
                 logger.critical(
@@ -206,12 +214,28 @@ async def append_event(
                     event.event_id, anchor.name, e,
                 )
                 anchor_pending = True
+                session.add(AnchorRecord(
+                    event_id=event.event_id,
+                    backend=anchor.name,
+                    anchored_hash=payload_hash,
+                    status="failed",
+                    last_error=f"integrity_violation: {e}"[:500],
+                ))
+                await session.flush()
             except AnchorBackendError as e:
                 logger.error(
                     "anchor.write_failed event_id=%s backend=%s err=%s",
                     event.event_id, anchor.name, e,
                 )
                 anchor_pending = True
+                session.add(AnchorRecord(
+                    event_id=event.event_id,
+                    backend=anchor.name,
+                    anchored_hash=payload_hash,
+                    status="pending",
+                    last_error=str(e)[:500],
+                ))
+                await session.flush()
 
         return EventIngestResponse(
             event_id=event.event_id,

@@ -1,0 +1,18 @@
+apiVersion: v2
+name: langledger
+description: LangLedger v2 — tamper-evident audit logs for LLM applications
+type: application
+version: 0.1.0
+appVersion: "2.0.0-alpha"
+icon: https://github.com/CrimsonSithria/langledger-v2/raw/main/docs/logo.png
+sources:
+  - https://github.com/CrimsonSithria/langledger-v2
+maintainers:
+  - name: CrimsonSithira
+keywords:
+  - llm
+  - audit
+  - compliance
+  - hyperledger-fabric
+  - hedera
+  - openai

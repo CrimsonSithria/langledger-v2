@@ -23,6 +23,8 @@ dependencies = [
   "python-dateutil>=2.9.0",
   "structlog>=24.4.0",
   "orjson>=3.10.0",
+  # Rate limiting
+  "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]
@@ -37,6 +39,14 @@ dev = [
   "types-python-dateutil",
   "freezegun>=1.5.0",
   "respx>=0.21.1",
+]
+hedera = ["hiero-sdk-python>=0.2.0"]
+ethl2 = ["web3>=7.0.0", "eth-account>=0.13.0", "eth-utils>=5.0.0"]
+all = [
+  "hiero-sdk-python>=0.2.0",
+  "web3>=7.0.0",
+  "eth-account>=0.13.0",
+  "eth-utils>=5.0.0",
 ]
 
 [build-system]

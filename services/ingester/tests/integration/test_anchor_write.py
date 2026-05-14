@@ -85,6 +85,8 @@ async def app_with_stub(db_session):
 
     application.dependency_overrides[get_session] = _override_get_session
     application.state.anchor = StubAnchor()
+    if hasattr(application.state, "limiter"):
+        application.state.limiter.reset()
     return application
 
 

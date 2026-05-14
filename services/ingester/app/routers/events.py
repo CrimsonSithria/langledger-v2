@@ -4,13 +4,13 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..db.schema import Event, HashChain
-from ..dependencies import get_anchor
+from ..dependencies import ApiKeyContext, get_anchor, require_api_key
 from ..models.event import (
     BatchIngestResponse,
     CanonicalEvent,
@@ -19,6 +19,7 @@ from ..models.event import (
     EventRecord,
     EventType,
 )
+from ..rate_limit import limiter
 from ..services.chain_backend import (
     DuplicateEventError,
     append_event,
@@ -30,12 +31,19 @@ router = APIRouter(prefix="/v1/events", tags=["events"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=EventIngestResponse)
+@limiter.limit("100/minute")
 async def ingest_event(
+    request: Request,
     event: CanonicalEvent,
     session: AsyncSession = Depends(get_session),
     anchor=Depends(get_anchor),
+    ctx: ApiKeyContext = Depends(require_api_key),
 ) -> EventIngestResponse:
     """Ingest a single event."""
+    # Real API keys are tenant-scoped: server overrides the body's tenant_id.
+    # Dev-bypass keeps the body's tenant_id (legacy single-key dev workflow).
+    if not ctx.is_dev_bypass:
+        event = event.model_copy(update={"tenant_id": ctx.tenant_id})
     try:
         response = await append_event(session, event, anchor=anchor)
     except DuplicateEventError as e:
@@ -52,14 +60,19 @@ async def ingest_event(
 
 
 @router.post("/batch", status_code=status.HTTP_200_OK, response_model=BatchIngestResponse)
+@limiter.limit("100/minute")
 async def ingest_events_batch(
+    request: Request,
     events: list[CanonicalEvent],
     session: AsyncSession = Depends(get_session),
     anchor=Depends(get_anchor),
+    ctx: ApiKeyContext = Depends(require_api_key),
 ) -> BatchIngestResponse:
     """Ingest a batch of events. Per-event errors are surfaced but don't fail the batch."""
     if len(events) > 1000:
         raise HTTPException(status_code=413, detail="batch size limit is 1000 events")
+    if not ctx.is_dev_bypass:
+        events = [e.model_copy(update={"tenant_id": ctx.tenant_id}) for e in events]
     results, errors = await append_event_batch(session, events, anchor=anchor)
     for r in results:
         await broadcast_event({

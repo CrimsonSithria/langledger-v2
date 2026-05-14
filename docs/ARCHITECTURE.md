@@ -111,9 +111,9 @@ class EventType(str, Enum):
 
 class CanonicalEvent(BaseModel):
     event_id: UUID
-    trace_id: UUID
-    span_id: UUID
-    parent_span_id: UUID | None = None
+    trace_id: str                # OTel hex (32 chars) — max_length=128
+    span_id: str                 # OTel hex (16 chars) — max_length=128
+    parent_span_id: str | None = None  # OTel hex (16 chars) — max_length=128
     event_type: EventType
     timestamp: datetime          # UTC, microsecond precision
     model_name: str | None = None
@@ -133,6 +133,7 @@ Notes:
 - `frozen=True` — once constructed, the event is immutable in process.
 - `cost_usd` and `latency_ms` are deliberately excluded from `payload_hash` (see §3.2). They can be updated later (e.g., post-billing reconciliation) without breaking the chain.
 - `metadata` is a free-form dict but is capped (see §10).
+- `trace_id`, `span_id`, `parent_span_id` are **OpenTelemetry hex strings** (`str`, max 128 chars), not UUIDs. OTel uses 32-hex-char trace IDs and 16-hex-char span IDs; we accept anything up to 128 chars so OTel-shaped IDs from arbitrary tracers pass through unchanged. Only `event_id` remains a UUID v4.
 
 ### 2.2 PostgreSQL schema
 
@@ -142,9 +143,9 @@ Notes:
 -- ============================================================
 CREATE TABLE events (
     event_id          UUID PRIMARY KEY,
-    trace_id          UUID NOT NULL,
-    span_id           UUID NOT NULL,
-    parent_span_id    UUID,
+    trace_id          TEXT NOT NULL,   -- OTel hex (≤128 chars), NOT a UUID
+    span_id           TEXT NOT NULL,   -- OTel hex (≤128 chars), NOT a UUID
+    parent_span_id    TEXT,            -- OTel hex (≤128 chars), NOT a UUID
     event_type        TEXT NOT NULL,
     timestamp         TIMESTAMPTZ(6) NOT NULL,
     model_name        TEXT,
@@ -248,7 +249,7 @@ Tamper-evidence requires that any honest implementation, given the same logical 
 | `Decimal` | `Decimal.normalize()` → `str()`. E.g. `Decimal("0.10000") → "0.1"`, `Decimal("1E+2") → "100"`. |
 | `datetime` | Always UTC. Format: `%Y-%m-%dT%H:%M:%S.%fZ` (microsecond precision, literal `Z` suffix, no `+00:00`). |
 | `UUID` | Lowercase, hyphenated, RFC 4122 (`str(uuid)`). |
-| `dict` | `json.dumps(obj, sort_keys=True, separators=(',', ':'))` — keys sorted lexicographically, no whitespace. |
+| `dict` | `json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False)` — keys sorted lexicographically, no whitespace, **`ensure_ascii=False` is canonical** so non-ASCII characters serialize as raw UTF-8 (not `\uXXXX` escapes). Both the server (`services/ingester/app/services/hashchain.py`) and SDK (`sdk/python/langledger/canonicalize.py`) MUST agree on this; if you change it, you fork the hash. |
 | `str` | Stripped of leading/trailing whitespace (`s.strip()`). Inner whitespace preserved. |
 | `None` | Preserved as JSON `null` (NOT coerced to `""` or omitted). |
 | `bool` | JSON `true`/`false`. |
@@ -286,7 +287,7 @@ def _canon(v):
     raise TypeError(f"un-canonicalizable: {type(v)}")
 
 def canonical_json(obj: dict) -> str:
-    return json.dumps(_canon(obj), sort_keys=True, separators=(",", ":"))
+    return json.dumps(_canon(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 ```
 
 ### 3.2 Payload hash input
@@ -394,15 +395,14 @@ class AnchorHead:
 
 @dataclass(frozen=True)
 class AnchorVerification:
-    event_id: str
-    expected_hash: str
-    actual_hash: str | None          # None if not found on chain
-    matches: bool
-    backend: str
-    looked_up_at: datetime
+    found: bool                      # was a record found on-chain at all?
+    stored_hash: str | None          # the hash the chain has, or None if not found
+    expected_hash: str               # what the caller said it should be
+    match: bool                      # found AND stored_hash == expected_hash
+    backend: str                     # 'fabric' | 'hedera' | 'ethl2' | 'none'
 
 class AnchorBackend(Protocol):
-    name: str  # 'fabric' | 'hedera' | 'ethl2'
+    name: str  # 'fabric' | 'hedera' | 'ethl2' | 'none'
 
     async def write_hash(
         self,
@@ -412,18 +412,26 @@ class AnchorBackend(Protocol):
         tenant_id: str,
     ) -> AnchorReceipt: ...
 
-    async def get_hash(self, event_id: str) -> AnchorRecord | None: ...
+    async def get_hash(self, event_id: str, tenant_id: str) -> AnchorRecord | None: ...
 
     async def get_head(self, tenant_id: str) -> AnchorHead: ...
 
-    async def verify(self, event_id: str, expected_hash: str) -> AnchorVerification: ...
+    async def verify(
+        self, event_id: str, expected_hash: str, tenant_id: str
+    ) -> AnchorVerification: ...
+
+    async def healthcheck(self) -> bool: ...
 ```
+
+`get_hash` and `verify` both take `tenant_id` because tenant-scoped backends (notably Fabric, which keys records by `(tenant_id, event_id)` and maintains a per-tenant `HEAD`) cannot look up an event by `event_id` alone. Backends with flat key spaces (e.g. EthL2 with `bytes32 indexed eventId`) may ignore the parameter.
+
+`AnchorVerification` is intentionally minimal — `found` tells you whether anything was anchored, `match` tells you whether what's anchored is what we expected. The reference implementation in `services/ingester/app/models/anchor.py` is a Pydantic `BaseModel`; backends serialize through it.
 
 ### 4.2 Backend implementations
 
 | Backend | `name` | Native verify | Public? | Latency | Cost per write |
 |---------|--------|---------------|---------|---------|---------------|
-| Hyperledger Fabric | `fabric` | FireFly REST API → chaincode query (`GetEvent`) | No (permissioned) | ~200ms | ~$0 (consortium-borne) |
+| Hyperledger Fabric | `fabric` | FireFly REST API → chaincode query (`GetHash` / `VerifyHash`) | No (permissioned) | ~200ms | ~$0 (consortium-borne) |
 | Hedera HCS | `hedera` | Mirror node REST: `GET /api/v1/topics/{id}/messages/{seq}` | Yes | ~3–5s consensus | ~$0.0001 |
 | Ethereum L2 (Base/Optimism) | `ethl2` | `eth_getLogs` on event-emitting contract | Yes | ~2s confirmation | ~$0.001–0.01 |
 
@@ -431,7 +439,14 @@ Each backend lives under `anchors/<name>/` and exports `class XxxAnchor(AnchorBa
 
 ### 4.3 Per-backend notes
 
-**Fabric** — chaincode in Go (`anchors/fabric/chaincode/`). Exposes `WriteEvent(eventId, payloadHash, prevHash, tenantId)` and `GetEvent(eventId)`. Receipts come from FireFly's transaction submission endpoint and include the Fabric `txId` and `blockNumber`. Because Fabric is permissioned, **Layer 4 Merkle anchoring is required for trust-minimization**.
+**Fabric** — chaincode in Go (`anchors/fabric/chaincode/main.go`). The contract is named `LangLedgerContract` and exposes four methods, all keyed by `tenantID` so each tenant has its own independently-validated chain on-chain:
+
+- `StoreHash(tenantID, eventID, payloadHash, prevHash) -> AuditRecord` — append-only write. Idempotent on `(tenantID, eventID)`: re-submitting with the same `payloadHash` returns the existing record; re-submitting with a different `payloadHash` is rejected as an integrity violation. Validates `prevHash` against the current per-tenant `HEAD`.
+- `GetHash(tenantID, eventID) -> AuditRecord` — fetch a single anchored record. Errors if not found.
+- `GetChainHead(tenantID) -> HeadState` — current per-tenant chain tip. Returns a synthetic genesis state (`payload_hash = "0"*64`, `chain_index = 0`, empty `event_id`) for tenants that haven't written yet.
+- `VerifyHash(tenantID, eventID, expectedHash) -> string` — returns a JSON-encoded `{"found": bool, "match": bool, "stored_hash": string|null, "expected": string}`. Never raises on "not found" — the structured response carries that signal.
+
+Records use the composite key `REC~<tenantID>~<eventID>`; heads use `HEAD~<tenantID>`. Receipts come from FireFly's transaction submission endpoint and include the Fabric `txId`, `blockNumber`, and the consensus timestamp from `GetTxTimestamp`. Because Fabric is permissioned, **Layer 4 Merkle anchoring is required for trust-minimization**.
 
 **Hedera** — uses the Hedera Consensus Service. Each `write_hash` is a `TopicMessageSubmitTransaction` to a per-tenant or shared HCS topic, with payload `{event_id, payload_hash, prev_hash, ts}`. The `sequence_number` returned by HCS is the canonical anchor coordinate.
 
@@ -774,7 +789,8 @@ GET /public/verify/{event_id}
 | `metadata` keys | ≤ 50 |
 | `metadata` total size | ≤ 32 KB |
 | `tenant_id` | ≤ 64 chars, `[a-zA-Z0-9_-]` |
-| `trace_id`, `span_id`, `parent_span_id`, `event_id` | strict UUID v4 |
+| `event_id` | strict UUID v4 |
+| `trace_id`, `span_id`, `parent_span_id` | OpenTelemetry hex string (`str`, 1–128 chars). OTel produces 32-hex-char trace IDs and 16-hex-char span IDs; we accept anything up to 128 chars so non-OTel tracers still work. **Not** UUID v4. |
 | `model_name` | ≤ 128 chars |
 | `timestamp` | within `[now - 24h, now + 5min]` |
 
@@ -858,6 +874,19 @@ These are unresolved trade-offs that should be revisited as the system matures.
 **Cons.** Key management is hard; key compromise = inability to repudiate. Most LLM-audit use cases don't need this (the operator IS the customer).
 
 **Status.** Opt-in via `client = LangledgerClient(signing_key=...)`. Signature stored in `metadata.__signature` and included in `payload_hash`.
+
+---
+
+## 12. Production Readiness
+
+The following hardening is shipped (or shipping) on top of the core integrity model. These are operational concerns, not part of the cryptographic contract, but they are what makes the system safe to expose to real traffic.
+
+- **API key auth (PG-stored).** Keys are generated as `lgl_live_<token>`, hashed (SHA-256) at rest in the `api_keys` table, and resolved per request via the `require_api_key` dependency in `services/ingester/app/auth.py`. A bootstrap key (`LANGLEDGER_API_KEY` env var) bypasses the DB lookup for first-run scenarios; production deployments should disable it once a real key is provisioned.
+- **Per-key rate limiting (slowapi).** `services/ingester/app/rate_limit.py` wires `slowapi` into the FastAPI app. Limits are keyed by API-key ID when authenticated, IP address when not; quotas are configurable per route group.
+- **Public auditor portal.** A standalone React app under `auditor-portal/` consumes the read-only, redacted `GET /public/verify/{event_id}` endpoint. No payloads cross the trust boundary — only hashes, chain coordinates, anchor receipts, and Merkle inclusion proofs.
+- **Anchor reconciliation worker.** A scheduled scan of `anchor_records` for `status='pending'` rows that retries the anchor write with exponential backoff and surfaces permanent failures to operators (see §9). Idempotency is enforced by the backend (`StoreHash` on Fabric, indexed event-id on EthL2, mirror-node lookup on Hedera).
+- **Structured error envelope.** All ingester errors return `{"error": "<machine_code>", ...}` JSON, never bare strings, so callers (SDK, dashboard, auditor portal) can branch on `error` without string-matching.
+- **CI on every PR + tag-triggered SDK release.** GitHub Actions runs ingester unit tests, ingester integration tests against a real PG-16 service, SDK tests with the optional adapter dependencies installed, ruff/mypy lint, and a Fabric chaincode `go vet` + `go build`. Pushing a `sdk-v*` tag publishes the SDK to PyPI via Trusted Publishing. See `.github/workflows/ci.yml` and `release.yml`.
 
 ---
 

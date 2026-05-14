@@ -48,6 +48,21 @@ async def test_registry_unknown_backend_raises():
 
 
 @pytest.mark.asyncio
-async def test_registry_hedera_not_implemented():
-    with pytest.raises(NotImplementedError):
-        get_anchor_backend("hedera")
+async def test_registry_hedera_returns_adapter():
+    """The Hedera backend is implemented in Phase 4. With default (empty)
+    operator credentials, instantiation fails fast at AccountId parsing --
+    that's the correct fail-loud behavior. Once env vars are set, the
+    registry returns a HederaAnchor instance."""
+    from unittest.mock import MagicMock, patch
+
+    with patch("anchors.hedera.adapter.Client") as MockClient, \
+         patch("anchors.hedera.adapter.AccountId") as MockAccountId, \
+         patch("anchors.hedera.adapter.PrivateKey") as MockKey, \
+         patch("anchors.hedera.adapter.TopicId") as MockTopicId:
+        MockClient.for_testnet = MagicMock(return_value=MagicMock())
+        MockAccountId.from_string = MagicMock()
+        MockKey.from_string = MagicMock()
+        MockTopicId.from_string = MagicMock()
+        backend = get_anchor_backend("hedera")
+        assert backend.name == "hedera"
+        await backend.aclose()

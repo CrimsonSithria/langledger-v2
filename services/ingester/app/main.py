@@ -9,7 +9,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from anchors.common.registry import get_anchor_backend
 
 from .config import get_settings
-from .routers import events, otlp, verify, ws
+from .db import SessionLocal
+from .errors import register_error_handlers
+from .rate_limit import SlowAPIMiddleware, limiter
+from .routers import admin, events, otlp, public, verify, ws
+from .services.anchor_reconciler import AnchorReconciler
 
 
 def _configure_logging(level: str) -> None:
@@ -42,10 +46,17 @@ async def lifespan(app: FastAPI):
     anchor = get_anchor_backend(settings.anchor_backend)
     app.state.anchor = anchor
     log.info("anchor.ready", backend=anchor.name)
+    reconciler = AnchorReconciler(SessionLocal, anchor, poll_interval_seconds=30.0)
+    reconciler.start()
+    app.state.reconciler = reconciler
     try:
         yield
     finally:
         log.info("ingester.stop")
+        try:
+            await reconciler.stop()
+        except Exception:
+            log.warning("anchor.reconciler.stop_failed")
         aclose = getattr(anchor, "aclose", None)
         if aclose is not None:
             try:
@@ -69,10 +80,20 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Rate limiting (slowapi). limiter is shared across routers via app.state.
+    app.state.limiter = limiter
+    app.add_middleware(SlowAPIMiddleware)
+
+    # Consistent error envelope for HTTP, validation, and rate-limit errors.
+    register_error_handlers(app)
+
     app.include_router(events.router)
     app.include_router(verify.router)
     app.include_router(otlp.router)
     app.include_router(ws.router)
+    app.include_router(public.router)
+    app.include_router(admin.router)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict:

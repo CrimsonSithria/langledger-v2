@@ -244,3 +244,48 @@ def test_verify_chain():
         r = c.verify_chain(tenant_id="my-tenant")
     assert r["total_events"] == 3
     assert "tenant_id=my-tenant" in str(respx.calls[-1].request.url)
+
+
+# ---------- Read-helper transport failures wrap as NetworkError ----------
+
+
+@respx.mock
+def test_get_event_transport_error_raises_network_error():
+    """Reviewer-flagged regression: read helpers must wrap raw httpx
+    exceptions as NetworkError, not leak them to the caller."""
+    respx.get("https://ll.test/v1/events/eid").mock(side_effect=httpx.ConnectError("network down"))
+    with LangledgerClient(url="https://ll.test") as c:
+        with pytest.raises(NetworkError):
+            c.get_event("eid")
+
+
+@respx.mock
+def test_list_events_transport_error_raises_network_error():
+    respx.get("https://ll.test/v1/events").mock(side_effect=httpx.ReadTimeout("slow"))
+    with LangledgerClient(url="https://ll.test") as c:
+        with pytest.raises(NetworkError):
+            c.list_events()
+
+
+@respx.mock
+def test_verify_event_transport_error_raises_network_error():
+    respx.get("https://ll.test/v1/verify/eid").mock(side_effect=httpx.ConnectError("down"))
+    with LangledgerClient(url="https://ll.test") as c:
+        with pytest.raises(NetworkError):
+            c.verify_event("eid")
+
+
+@respx.mock
+def test_verify_chain_uses_default_tenant_id():
+    """Reviewer-flagged regression: verify_chain must fall back to
+    self.default_tenant_id, not the hardcoded 'default' string."""
+    respx.get("https://ll.test/v1/verify/chain").mock(
+        return_value=httpx.Response(200, json={
+            "total_events": 0, "valid_events": 0, "invalid_events": 0,
+            "first_failure_index": None, "failures": [],
+            "verified_at": "2026-05-15T12:00:00Z",
+        })
+    )
+    with LangledgerClient(url="https://ll.test", default_tenant_id="acme") as c:
+        c.verify_chain()  # no explicit tenant
+    assert "tenant_id=acme" in str(respx.calls[-1].request.url)

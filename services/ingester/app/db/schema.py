@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     CHAR,
     BigInteger,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -180,4 +181,43 @@ class MerkleAnchor(Base):
             "first_chain_index",
             "last_chain_index",
         ),
+    )
+
+
+class ApiKey(Base):
+    """`api_keys` — hashed API keys for ingest authentication.
+
+    The raw key is never stored. Only SHA-256(raw) is kept in `key_hash`.
+    `tenant_id` scopes the key — all ingests with this key are stamped with
+    this tenant (the request body's tenant_id is overridden server-side).
+    `scope` is a JSON document reserved for future granular permissions.
+    """
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    tenant_id: Mapped[str] = mapped_column(Text, nullable=False)
+    key_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scope: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sa_text("'{\"ingest\": true, \"read\": true}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("key_hash", name="uq_api_keys_key_hash"),
+        Index("idx_api_keys_tenant", "tenant_id"),
     )

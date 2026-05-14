@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from anchors.common.null import NullAnchor  # noqa: E402
+from services.ingester.app.config import get_settings  # noqa: E402
 from services.ingester.app.db import get_session  # noqa: E402
 from services.ingester.app.db import schema  # noqa: E402, F401 — registers tables on Base.metadata
 from services.ingester.app.db.base import Base  # noqa: E402
@@ -65,11 +66,27 @@ async def app(db_session):
     # The lifespan normally builds app.state.anchor; in tests we skip lifespan
     # (ASGITransport doesn't run it by default) so set it manually.
     application.state.anchor = NullAnchor()
+    # Reset rate-limit state between tests so test order doesn't matter.
+    if hasattr(application.state, "limiter"):
+        application.state.limiter.reset()
     return application
 
 
 @pytest_asyncio.fixture
 async def client(app):
+    """AsyncClient with the legacy dev API key pre-injected.
+
+    All ingest endpoints require x-langledger-api-key. In development env
+    (the default in tests), the dev-bypass branch of `require_api_key`
+    accepts settings.langledger_api_key without a DB lookup and returns
+    a context with `is_dev_bypass=True`. Routers skip the tenant_id
+    override for dev-bypass so existing tests' per-tenant assertions hold.
+    """
+    settings = get_settings()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"x-langledger-api-key": settings.langledger_api_key},
+    ) as ac:
         yield ac

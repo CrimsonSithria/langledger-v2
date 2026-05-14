@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +12,7 @@ class Settings(BaseSettings):
     langledger_env: str = "development"
     langledger_log_level: str = "INFO"
     langledger_api_key: str = "ll-dev-change-me"
+    langledger_admin_secret: str = ""
 
     # DB
     database_url: str = "postgresql+asyncpg://langledger:langledger@localhost:5432/langledger"
@@ -35,6 +38,20 @@ class Settings(BaseSettings):
     fabric_channel: str = "langledger-channel"
     fabric_chaincode: str = "langledger-cc"
     fabric_request_timeout_seconds: int = 30
+
+    # Hedera anchor
+    hedera_network: str = "testnet"
+    hedera_operator_id: str = ""
+    hedera_operator_key: str = ""
+    hedera_topic_id: str = ""
+    hedera_mirror_node: str = "https://testnet.mirrornode.hedera.com"
+
+    # Ethereum L2 anchor
+    ethl2_network: str = "base-sepolia"
+    ethl2_rpc_url: str = ""
+    ethl2_private_key: str = ""
+    ethl2_contract_address: str = ""
+    ethl2_gas_limit: int = 200_000
 
     @property
     def cors_origins_list(self) -> list[str]:

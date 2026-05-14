@@ -10,7 +10,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from fastapi.responses import Response
 
 from ..db import get_session
-from ..dependencies import get_anchor
+from ..dependencies import ApiKeyContext, get_anchor, require_api_key
+from ..rate_limit import limiter
 from ..services.chain_backend import append_event, DuplicateEventError
 from ..services.otlp_normalizer import _attr_dict, normalize_span
 from .ws import broadcast_event
@@ -20,11 +21,13 @@ router = APIRouter(prefix="/v1", tags=["otlp"])
 
 
 @router.post("/traces", status_code=status.HTTP_200_OK)
+@limiter.limit("300/minute")
 async def ingest_otlp_traces(
     request: Request,
     content_type: str | None = Header(default="application/x-protobuf"),
     session: AsyncSession = Depends(get_session),
     anchor=Depends(get_anchor),
+    ctx: ApiKeyContext = Depends(require_api_key),
 ) -> Response:
     body = await request.body()
 
@@ -54,6 +57,10 @@ async def ingest_otlp_traces(
                 if event is None:
                     rejected += 1
                     continue
+                # Real API keys are tenant-scoped: override per-span tenant.
+                # Dev-bypass preserves the OTLP resource attribute tenant_id.
+                if not ctx.is_dev_bypass:
+                    event = event.model_copy(update={"tenant_id": ctx.tenant_id})
                 try:
                     async with session.begin_nested():
                         response = await append_event(session, event, anchor=anchor)

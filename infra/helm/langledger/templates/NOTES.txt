@@ -1,0 +1,91 @@
+LangLedger v2 has been installed.
+
+Release name:  {{ .Release.Name }}
+Namespace:     {{ .Release.Namespace }}
+Chart version: {{ .Chart.Version }}
+App version:   {{ .Chart.AppVersion }}
+
+==============================================================================
+ 1. Confirm the Secret exists
+==============================================================================
+
+   The chart references an existing Kubernetes Secret named:
+
+     {{ .Values.secrets.existingSecret }}
+
+   Required keys:
+     - DATABASE_URL              (postgresql+asyncpg://...)
+     - LANGLEDGER_API_KEY        (legacy dev fallback)
+     - LANGLEDGER_ADMIN_SECRET   (required for /v1/admin/* endpoints)
+   Plus, depending on ANCHOR_BACKEND:
+     - HEDERA_OPERATOR_ID, HEDERA_OPERATOR_KEY   (if anchor=hedera)
+     - FABRIC_FIREFLY_URL                         (if anchor=fabric)
+     - ETHL2_PRIVATE_KEY                          (if anchor=ethl2)
+
+   If you haven't created it yet:
+
+     kubectl create secret generic {{ .Values.secrets.existingSecret }} \
+       -n {{ .Release.Namespace }} \
+       --from-literal=DATABASE_URL='postgresql+asyncpg://...' \
+       --from-literal=LANGLEDGER_API_KEY='dev-fallback' \
+       --from-literal=LANGLEDGER_ADMIN_SECRET='change-me-please'
+
+==============================================================================
+ 2. Get the ingester URL
+==============================================================================
+{{- if .Values.ingress.enabled }}
+
+   Ingress is enabled. The ingester is reachable at:
+   {{- range .Values.ingress.hosts }}
+   {{- if eq .service "ingester" }}
+     https://{{ .host }}
+   {{- end }}
+   {{- end }}
+
+   The auditor portal is reachable at:
+   {{- range .Values.ingress.hosts }}
+   {{- if eq .service "auditor-portal" }}
+     https://{{ .host }}
+   {{- end }}
+   {{- end }}
+{{- else }}
+
+   No ingress configured. Port-forward for local testing:
+
+     kubectl port-forward -n {{ .Release.Namespace }} \
+       svc/{{ include "langledger.fullname" . }}-ingester {{ .Values.ingester.service.port }}:{{ .Values.ingester.service.port }}
+
+   Then:
+     curl http://localhost:{{ .Values.ingester.service.port }}/health
+{{- end }}
+
+==============================================================================
+ 3. Generate your first API key
+==============================================================================
+
+   curl -X POST $URL/v1/admin/api-keys \
+     -H "x-admin-secret: $LANGLEDGER_ADMIN_SECRET" \
+     -H "content-type: application/json" \
+     -d '{"tenant_id": "my-team", "name": "primary"}'
+
+   The raw key is returned ONCE. Store it in your client / vault.
+
+==============================================================================
+ 4. Anchor backend
+==============================================================================
+
+   Current backend: {{ .Values.config.ANCHOR_BACKEND }}
+
+   To enable an anchor backend, set config.ANCHOR_BACKEND in values.yaml
+   to one of: fabric, hedera, ethl2 — and ensure the matching credentials
+   are in the Secret. Then:
+
+     helm upgrade {{ .Release.Name }} ./infra/helm/langledger -n {{ .Release.Namespace }}
+
+==============================================================================
+ 5. Documentation
+==============================================================================
+
+   Full deploy guide:    docs/DEPLOY.md
+   Security policy:      docs/SECURITY.md
+   Architecture:         docs/ARCHITECTURE.md

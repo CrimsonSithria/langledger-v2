@@ -1,0 +1,118 @@
+# Default values for langledger.
+
+ingester:
+  image:
+    repository: ghcr.io/crimsonsithria/langledger-ingester
+    tag: ""  # overridden per-release; defaults to .Chart.AppVersion if unset
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  service:
+    type: ClusterIP
+    port: 8000
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+auditorPortal:
+  enabled: true
+  image:
+    repository: ghcr.io/crimsonsithria/langledger-auditor-portal
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# Ingress (one host for ingester /v1, one for portal). Adjust to your domain.
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "2m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+  hosts:
+    - host: api.langledger.example.com
+      service: ingester
+    - host: verify.langledger.example.com
+      service: auditor-portal
+  tls:
+    - secretName: langledger-tls
+      hosts:
+        - api.langledger.example.com
+        - verify.langledger.example.com
+
+# Secrets are NEVER in values.yaml. Reference an existing Secret instead.
+secrets:
+  existingSecret: langledger-secrets
+  # Must contain keys:
+  #   DATABASE_URL                    (postgresql+asyncpg://...)
+  #   LANGLEDGER_API_KEY              (legacy dev fallback)
+  #   LANGLEDGER_ADMIN_SECRET         (for admin endpoints)
+  #   FABRIC_FIREFLY_URL              (if anchor=fabric)
+  #   HEDERA_OPERATOR_ID              (if anchor=hedera)
+  #   HEDERA_OPERATOR_KEY             (if anchor=hedera)
+  #   ETHL2_PRIVATE_KEY               (if anchor=ethl2)
+
+# Non-secret config — surfaced as ConfigMap.
+config:
+  LANGLEDGER_ENV: production
+  LANGLEDGER_LOG_LEVEL: INFO
+  ANCHOR_BACKEND: none  # none | fabric | hedera | ethl2
+  INGESTER_CORS_ORIGINS: "https://verify.langledger.example.com"
+  INGESTER_MAX_PAYLOAD_MB: "1"
+  INGESTER_RATE_LIMIT_PER_MINUTE: "600"
+  MERKLE_ANCHOR_ENABLED: "false"
+  MERKLE_ANCHOR_INTERVAL_MINUTES: "10"
+  MERKLE_ANCHOR_PUBLIC_BACKEND: "hedera"
+  FABRIC_FIREFLY_NAMESPACE: "default"
+  FABRIC_CHANNEL: "langledger-channel"
+  FABRIC_CHAINCODE: "langledger-cc"
+  HEDERA_NETWORK: "mainnet"
+  HEDERA_TOPIC_ID: ""
+  HEDERA_MIRROR_NODE: "https://mainnet-public.mirrornode.hedera.com"
+
+# Postgres connection. By default, assume an external managed PG (RDS, Cloud SQL).
+postgres:
+  external: true
+  # If external=true, DATABASE_URL in the secret is used.
+  # If external=false (NOT recommended for prod), this chart can deploy a
+  # bitnami/postgresql subchart — left as a TODO.
+
+# Probes
+probes:
+  readinessPath: /health
+  livenessPath: /health
+
+# Pod security
+podSecurityContext:
+  fsGroup: 65534
+  runAsNonRoot: true
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  readOnlyRootFilesystem: true
+
+# Autoscaling
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70

@@ -1,0 +1,17 @@
+{{- if .Values.auditorPortal.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "langledger.fullname" . }}-auditor-portal
+  labels:
+    {{- include "langledger.auditorPortal.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.auditorPortal.service.type }}
+  ports:
+    - port: {{ .Values.auditorPortal.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "langledger.auditorPortal.selectorLabels" . | nindent 4 }}
+{{- end }}

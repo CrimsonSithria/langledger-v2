@@ -1,5 +1,5 @@
 from .base import Base
-from .schema import AnchorRecord, Event, HashChain, MerkleAnchor
+from .schema import AnchorRecord, ApiKey, Event, HashChain, MerkleAnchor
 from .session import DATABASE_URL, SessionLocal, engine, get_session
 
 __all__ = [
@@ -12,4 +12,5 @@ __all__ = [
     "HashChain",
     "AnchorRecord",
     "MerkleAnchor",
+    "ApiKey",
 ]
