@@ -183,6 +183,53 @@ class LangledgerClient:
     def health(self) -> dict[str, Any]:
         return self._client.get(f"{self.url}/health").json()
 
+    # ---------- Public read API ----------
+
+    def get_event(self, event_id: str | UUID) -> dict[str, Any]:
+        """GET /v1/events/{event_id}. Raises IngestError on non-2xx."""
+        resp = self._client.get(f"{self.url}/v1/events/{event_id}")
+        return self._handle_response(resp)
+
+    def list_events(
+        self,
+        *,
+        tenant_id: str | None = None,
+        trace_id: str | None = None,
+        event_type: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """GET /v1/events with optional filters. Returns {events, total, limit, offset}."""
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if tenant_id is not None:
+            params["tenant_id"] = tenant_id
+        if trace_id is not None:
+            params["trace_id"] = trace_id
+        if event_type is not None:
+            params["event_type"] = event_type
+        resp = self._client.get(f"{self.url}/v1/events", params=params)
+        return self._handle_response(resp)
+
+    def verify_event(self, event_id: str | UUID) -> dict[str, Any]:
+        """GET /v1/verify/{event_id}. Returns the full 4-layer verification result."""
+        resp = self._client.get(f"{self.url}/v1/verify/{event_id}")
+        return self._handle_response(resp)
+
+    def verify_chain(self, tenant_id: str = "default") -> dict[str, Any]:
+        """GET /v1/verify/chain?tenant_id=..."""
+        resp = self._client.get(f"{self.url}/v1/verify/chain", params={"tenant_id": tenant_id})
+        return self._handle_response(resp)
+
+    # ---------- Public read API (async) ----------
+
+    async def aget_event(self, event_id: str | UUID) -> dict[str, Any]:
+        resp = await self._async_client.get(f"{self.url}/v1/events/{event_id}")
+        return self._handle_response(resp)
+
+    async def averify_event(self, event_id: str | UUID) -> dict[str, Any]:
+        resp = await self._async_client.get(f"{self.url}/v1/verify/{event_id}")
+        return self._handle_response(resp)
+
     # ---------- Async ----------
 
     async def aingest(

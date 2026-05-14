@@ -173,3 +173,74 @@ async def test_aingest_closed_mode_raises_network_error():
     async with LangledgerClient(url="https://ll.test", fail_mode=FailMode.CLOSED) as c:
         with pytest.raises(NetworkError):
             await c.aingest(**_ingest_kwargs())
+
+
+# ---------- Public read API ----------
+
+
+@respx.mock
+def test_get_event():
+    eid = "11111111-1111-1111-1111-111111111111"
+    respx.get(f"https://ll.test/v1/events/{eid}").mock(
+        return_value=httpx.Response(200, json={"event_id": eid, "trace_id": "t", "span_id": "s"})
+    )
+    with LangledgerClient(url="https://ll.test") as c:
+        ev = c.get_event(eid)
+    assert ev["event_id"] == eid
+
+
+@respx.mock
+def test_get_event_404_raises_ingest_error():
+    respx.get("https://ll.test/v1/events/missing").mock(
+        return_value=httpx.Response(404, text="not found")
+    )
+    with LangledgerClient(url="https://ll.test") as c:
+        with pytest.raises(IngestError):
+            c.get_event("missing")
+
+
+@respx.mock
+def test_list_events_with_filters():
+    respx.get("https://ll.test/v1/events").mock(
+        return_value=httpx.Response(200, json={"events": [], "total": 0, "limit": 10, "offset": 5})
+    )
+    with LangledgerClient(url="https://ll.test") as c:
+        result = c.list_events(tenant_id="t1", trace_id="trace-x", event_type="llm_call", limit=10, offset=5)
+    assert result["limit"] == 10
+    # Verify the query params actually got sent
+    call = respx.calls[-1]
+    assert "tenant_id=t1" in str(call.request.url)
+    assert "trace_id=trace-x" in str(call.request.url)
+    assert "event_type=llm_call" in str(call.request.url)
+
+
+@respx.mock
+def test_verify_event():
+    eid = "22222222-2222-2222-2222-222222222222"
+    respx.get(f"https://ll.test/v1/verify/{eid}").mock(
+        return_value=httpx.Response(200, json={
+            "event_id": eid, "is_valid": True,
+            "layer_1_content": {"valid": True, "error": None, "detail": {}},
+            "layer_2_chain": {"valid": True, "error": None, "detail": {}},
+            "layer_3_anchor": None, "layer_4_public_merkle": None,
+            "dev_mode": True, "anchor_backend": None,
+            "pending_public_anchor": False, "verified_at": "2026-05-15T12:00:00Z",
+        })
+    )
+    with LangledgerClient(url="https://ll.test") as c:
+        v = c.verify_event(eid)
+    assert v["is_valid"] is True
+
+
+@respx.mock
+def test_verify_chain():
+    respx.get("https://ll.test/v1/verify/chain").mock(
+        return_value=httpx.Response(200, json={
+            "total_events": 3, "valid_events": 3, "invalid_events": 0,
+            "first_failure_index": None, "failures": [], "verified_at": "2026-05-15T12:00:00Z",
+        })
+    )
+    with LangledgerClient(url="https://ll.test") as c:
+        r = c.verify_chain(tenant_id="my-tenant")
+    assert r["total_events"] == 3
+    assert "tenant_id=my-tenant" in str(respx.calls[-1].request.url)

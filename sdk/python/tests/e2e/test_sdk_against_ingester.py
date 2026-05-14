@@ -34,10 +34,8 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_sdk_ingest_then_verify_full_loop():
-    """SDK ingests an event, then queries /v1/verify/{id}, is_valid=True,
-    server's payload_hash matches the SDK's client-side computation."""
+    """SDK ingests an event, then queries /v1/verify/{id}, is_valid=True."""
     from langledger import LangledgerClient
-    from langledger.canonicalize import compute_payload_hash
 
     tenant = f"sdk-e2e-{uuid.uuid4().hex[:8]}"
     trace = f"trace-{uuid.uuid4().hex[:12]}"
@@ -59,8 +57,7 @@ def test_sdk_ingest_then_verify_full_loop():
         assert receipt["chain_hash"]
         assert receipt["chain_index"] == 0
 
-        # Verify
-        verify = client._client.get(f"{client.url}/v1/verify/{receipt['event_id']}").json()
+        verify = client.verify_event(receipt["event_id"])
         assert verify["is_valid"] is True
         assert verify["layer_1_content"]["valid"] is True
         assert verify["layer_2_chain"]["valid"] is True
@@ -70,8 +67,9 @@ def test_sdk_ingest_then_verify_full_loop():
 def test_sdk_canonicalizer_matches_server_payload_hash():
     """The SDK's compute_payload_hash and the server's MUST agree.
 
-    Ingest an event, then recompute the hash locally from the same fields
-    we sent. The server's stored payload_hash must equal our local hash.
+    Recompute the hash locally from the same fields used by the public
+    ingest() helper. The server's stored payload_hash must equal our local
+    hash. This is the byte-for-byte canonicalization contract.
     """
     from langledger import LangledgerClient
     from langledger.canonicalize import compute_payload_hash
@@ -81,7 +79,7 @@ def test_sdk_canonicalizer_matches_server_payload_hash():
     span = f"span-{uuid.uuid4().hex[:8]}"
 
     with LangledgerClient(url=E2E_URL) as client:
-        body = client._build_payload(
+        receipt = client.ingest(
             trace_id=trace,
             span_id=span,
             event_type="llm_call",
@@ -90,11 +88,15 @@ def test_sdk_canonicalizer_matches_server_payload_hash():
             output_payload={"a": "hello"},
             model_name="gpt-4",
         )
-        # Recompute locally before sending
-        local_hash = compute_payload_hash(body)
-        receipt = client._client.post(f"{client.url}/v1/events", json=body).json()
-        assert receipt["payload_hash"] == local_hash, (
-            f"SDK/server canonicalizer drift: local={local_hash} server={receipt['payload_hash']}"
+        assert receipt is not None
+        server_hash = receipt["payload_hash"]
+
+        # Pull the full event record and recompute locally over the exact
+        # fields the server hashed.
+        ev = client.get_event(receipt["event_id"])
+        local_hash = compute_payload_hash(ev)
+        assert local_hash == server_hash, (
+            f"SDK/server canonicalizer drift: local={local_hash} server={server_hash}"
         )
 
 
@@ -103,7 +105,6 @@ def test_sdk_decorator_full_loop():
     from langledger import LangledgerClient, observe
 
     tenant = f"sdk-deco-{uuid.uuid4().hex[:8]}"
-    captured: dict = {}
 
     with LangledgerClient(url=E2E_URL, default_tenant_id=tenant) as client:
 
@@ -114,19 +115,13 @@ def test_sdk_decorator_full_loop():
         result = my_llm_call("hello sdk")
         assert result == "echo: hello sdk"
 
-        # Find the event we just emitted
-        events = client._client.get(
-            f"{client.url}/v1/events",
-            params={"tenant_id": tenant, "limit": 5},
-        ).json()
+        events = client.list_events(tenant_id=tenant, limit=5)
         assert events["total"] >= 1
         ev = events["events"][0]
         assert ev["event_type"] == "llm_call"
         assert ev["model_name"] == "test-model"
         assert ev["input_payload"]["args"][0] == "hello sdk"
         assert ev["output_payload"]["result"] == "echo: hello sdk"
-        captured["event_id"] = ev["event_id"]
 
-        # Verify chain integrity for that event
-        v = client._client.get(f"{client.url}/v1/verify/{captured['event_id']}").json()
+        v = client.verify_event(ev["event_id"])
         assert v["is_valid"] is True
