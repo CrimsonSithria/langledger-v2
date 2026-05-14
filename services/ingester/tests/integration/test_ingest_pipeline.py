@@ -9,16 +9,22 @@ from sqlalchemy import text
 def make_event(
     trace_id: str | None = None,
     span_id: str | None = None,
-    tenant_id: str = "default",
+    tenant_id: str | None = None,
     event_type: str = "llm_call",
 ) -> dict:
+    """Build a test event with unique trace/span/tenant per call by default.
+
+    Per-test tenant uniqueness matters because chain_index is per-tenant — if
+    two tests share a tenant_id and the session rollback doesn't fully isolate
+    them, the second test sees stale chain state.
+    """
     return {
         "trace_id": trace_id or f"trace-{uuid.uuid4().hex[:12]}",
         "span_id": span_id or f"span-{uuid.uuid4().hex[:8]}",
         "event_type": event_type,
         "timestamp": "2026-05-15T12:00:00.000000Z",
         "model_name": "test-model",
-        "tenant_id": tenant_id,
+        "tenant_id": tenant_id or f"t-{uuid.uuid4().hex[:8]}",
         "input_payload": {"prompt": "hi"},
         "output_payload": {"completion": "hello"},
         "metadata": {},

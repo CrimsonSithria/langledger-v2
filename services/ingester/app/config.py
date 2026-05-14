@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     merkle_anchor_interval_minutes: int = 10
     merkle_anchor_public_backend: str = "hedera"
 
+    # Fabric anchor
+    fabric_firefly_url: str = "http://localhost:5000"
+    fabric_firefly_namespace: str = "default"
+    fabric_channel: str = "langledger-channel"
+    fabric_chaincode: str = "langledger-cc"
+    fabric_request_timeout_seconds: int = 30
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.ingester_cors_origins.split(",") if o.strip()]

@@ -40,8 +40,11 @@ async def get_chain_tip(session: AsyncSession, tenant_id: str) -> tuple[str, int
     ... FOR UPDATE leaves open (no rows = no row locks).
     """
     # Acquire per-tenant advisory lock for the lifetime of this transaction.
+    # hashtextextended returns int8 (vs hashtext's int4) — full 2^64 collision
+    # space, important at multi-tenant scale where 32-bit collisions would cause
+    # unrelated tenants to serialize against each other.
     await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:tenant_id))"),
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:tenant_id, 0))"),
         {"tenant_id": tenant_id},
     )
     stmt = (
