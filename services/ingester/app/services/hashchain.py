@@ -3,7 +3,7 @@ Deterministic hash chain computation for LangLedger v2.
 
 Two hash functions:
 - compute_payload_hash(event): SHA-256 over canonical JSON of integrity-relevant fields
-- compute_chain_hash(prev_hash, payload_hash): SHA-256 over (prev_hash || payload_hash) string concat
+- compute_chain_hash(prev_hash, payload_hash): SHA-256 over (prev_hash || payload_hash) concat
 
 GENESIS = "0" * 64.
 
@@ -19,14 +19,14 @@ Canonicalization rules (must match ARCHITECTURE.md §3):
 8. Nested dicts/lists recurse the same way
 """
 from __future__ import annotations
+
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any
 from uuid import UUID
-
 
 GENESIS_HASH = "0" * 64
 
@@ -50,7 +50,7 @@ def _format_timestamp(dt: datetime) -> str:
     """Format datetime as ISO 8601 with 6-digit microseconds and 'Z' suffix. UTC enforced."""
     if dt.tzinfo is None:
         raise ValueError("timestamp must be timezone-aware")
-    dt_utc = dt.astimezone(timezone.utc)
+    dt_utc = dt.astimezone(UTC)
     # strftime %f gives 6-digit microseconds; replace +00:00 with Z
     return dt_utc.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
 

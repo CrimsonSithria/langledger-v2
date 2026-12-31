@@ -28,10 +28,11 @@ behaves identically. Emit errors are swallowed; the hook never breaks the
 agent loop.
 """
 from __future__ import annotations
+
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 try:
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
@@ -175,7 +176,11 @@ class LangledgerHook:
             parent_span_id = self._parent_span(session_id)
             span_id = new_span_id()
             tool_name = input_data.get("tool_name", "unknown")
-            tool_input = input_data.get("tool_input", {}) if self.capture_full_input else {"_redacted": True}
+            tool_input = (
+                input_data.get("tool_input", {})
+                if self.capture_full_input
+                else {"_redacted": True}
+            )
 
             input_payload = {"tool": tool_name, "tool_input": tool_input}
             # Stash so PostToolUse can correlate + compute latency.
@@ -217,7 +222,9 @@ class LangledgerHook:
         try:
             session_id = input_data.get("session_id")
             tool_name = input_data.get("tool_name", "unknown")
-            tool_response = input_data.get("tool_response") if self.capture_full_output else "[redacted]"
+            tool_response = (
+                input_data.get("tool_response") if self.capture_full_output else "[redacted]"
+            )
             hook_event_name = input_data.get("hook_event_name", "PostToolUse")
 
             open_call = self._open_tool_calls.pop(tool_use_id, None) if tool_use_id else None
@@ -231,7 +238,11 @@ class LangledgerHook:
                 trace_id = self._trace_for_session(session_id)
                 parent_span_id = self._parent_span(session_id)
                 latency_ms = None
-                tool_input = input_data.get("tool_input", {}) if self.capture_full_input else {"_redacted": True}
+                tool_input = (
+                    input_data.get("tool_input", {})
+                    if self.capture_full_input
+                    else {"_redacted": True}
+                )
                 input_payload = {"tool": tool_name, "tool_input": tool_input}
             span_id = new_span_id()
             self._set_last_span(session_id, span_id)
@@ -268,7 +279,9 @@ class LangledgerHook:
             span_id = new_span_id()
             self._set_last_span(session_id, span_id)
             prompt = input_data.get("prompt", "")
-            input_payload = {"prompt": prompt} if self.capture_full_input else {"prompt_len": len(prompt)}
+            input_payload = (
+                {"prompt": prompt} if self.capture_full_input else {"prompt_len": len(prompt)}
+            )
             await self._emit(
                 event_type="llm_call",
                 trace_id=trace_id,

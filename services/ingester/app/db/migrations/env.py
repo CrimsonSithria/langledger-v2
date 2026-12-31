@@ -16,8 +16,8 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", ".."))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from services.ingester.app.db.base import Base  # noqa: E402
 from services.ingester.app.db import schema  # noqa: E402, F401 — registers tables
+from services.ingester.app.db.base import Base  # noqa: E402
 
 config = context.config
 

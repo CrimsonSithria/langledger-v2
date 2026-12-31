@@ -9,6 +9,7 @@ Designed to run as a long-lived asyncio task inside the ingester process.
 Lifecycle is wired in main.py's lifespan.
 """
 from __future__ import annotations
+
 import asyncio
 import logging
 from typing import TYPE_CHECKING
@@ -36,7 +37,7 @@ class AnchorReconciler:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        anchor: "AnchorBackend",
+        anchor: AnchorBackend,
         *,
         poll_interval_seconds: float = 30.0,
         max_retries: int = 10,
@@ -67,12 +68,14 @@ class AnchorReconciler:
         if self._task is not None:
             try:
                 await asyncio.wait_for(self._task, timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self._task.cancel()
                 try:
                     await self._task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError:
                     pass
+                except Exception:
+                    logger.debug("anchor.reconciler.cancel_error", exc_info=True)
             self._task = None
         logger.info("anchor.reconciler.stopped")
 
@@ -86,7 +89,7 @@ class AnchorReconciler:
                 await asyncio.wait_for(self._stop.wait(), timeout=self._poll)
                 # stop was set
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
     async def _tick(self) -> None:
@@ -94,7 +97,11 @@ class AnchorReconciler:
             pending = await self._fetch_pending(session)
             if not pending:
                 return
-            logger.info("anchor.reconciler.batch backend=%s pending=%d", self._anchor.name, len(pending))
+            logger.info(
+                "anchor.reconciler.batch backend=%s pending=%d",
+                self._anchor.name,
+                len(pending),
+            )
             for row in pending:
                 await self._retry_one(session, row)
 

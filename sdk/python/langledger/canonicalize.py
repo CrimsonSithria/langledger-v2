@@ -6,6 +6,7 @@ who want to verify a server-returned payload_hash matches their local copy
 of the event data.
 """
 from __future__ import annotations
+
 import hashlib
 import json
 from datetime import datetime, timezone

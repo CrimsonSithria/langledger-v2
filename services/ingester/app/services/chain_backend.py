@@ -1,5 +1,6 @@
 """Chain orchestration: hash -> lock -> tip -> link -> persist -> anchor."""
 from __future__ import annotations
+
 import asyncio
 import logging
 from collections import defaultdict
@@ -73,7 +74,7 @@ async def get_chain_tip(session: AsyncSession, tenant_id: str) -> tuple[str, int
 async def append_event(
     session: AsyncSession,
     event: CanonicalEvent,
-    anchor: "AnchorBackend | None" = None,
+    anchor: AnchorBackend | None = None,
 ) -> EventIngestResponse:
     """
     Append a single event to the chain, atomically. If an anchor backend is
@@ -249,7 +250,7 @@ async def append_event(
 async def append_event_batch(
     session: AsyncSession,
     events: list[CanonicalEvent],
-    anchor: "AnchorBackend | None" = None,
+    anchor: AnchorBackend | None = None,
 ) -> tuple[list[EventIngestResponse], list[dict]]:
     """
     Append a batch of events. Returns (results, errors). Order is preserved.

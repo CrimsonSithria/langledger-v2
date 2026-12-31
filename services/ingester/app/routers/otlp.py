@@ -1,18 +1,20 @@
 """OTLP traces ingestion endpoint."""
 from __future__ import annotations
+
 import logging
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.responses import Response
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
 )
-from fastapi.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..dependencies import ApiKeyContext, get_anchor, require_api_key
 from ..rate_limit import limiter
-from ..services.chain_backend import append_event, DuplicateEventError
+from ..services.chain_backend import DuplicateEventError, append_event
 from ..services.otlp_normalizer import _attr_dict, normalize_span
 from .ws import broadcast_event
 
@@ -38,13 +40,13 @@ async def ingest_otlp_traces(
         try:
             json_format.Parse(body, req)
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"invalid OTLP JSON: {e}")
+            raise HTTPException(status_code=400, detail=f"invalid OTLP JSON: {e}") from e
     else:
         req = ExportTraceServiceRequest()
         try:
             req.ParseFromString(body)
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"invalid OTLP protobuf: {e}")
+            raise HTTPException(status_code=400, detail=f"invalid OTLP protobuf: {e}") from e
 
     accepted = 0
     rejected = 0

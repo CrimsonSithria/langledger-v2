@@ -1,14 +1,16 @@
 """@observe decorator: tag any function call as a LangLedger event."""
 from __future__ import annotations
+
 import functools
 import inspect
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, TypeVar
+from typing import Any, TypeVar
 
 from .client import LangledgerClient
-from .context import current_span_id, new_span
+from .context import new_span
 
 logger = logging.getLogger(__name__)
 

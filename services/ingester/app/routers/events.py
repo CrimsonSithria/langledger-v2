@@ -47,7 +47,7 @@ async def ingest_event(
     try:
         response = await append_event(session, event, anchor=anchor)
     except DuplicateEventError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     await broadcast_event({
         "type": "event.ingested",
         "event_id": str(event.event_id),

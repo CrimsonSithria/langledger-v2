@@ -5,10 +5,12 @@ References:
   https://opentelemetry.io/docs/specs/semconv/gen-ai/
 """
 from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
+
 from ..models.event import CanonicalEvent, EventType
 
 logger = logging.getLogger(__name__)
@@ -58,7 +60,7 @@ def _hex(b: bytes) -> str:
 
 def _ns_to_dt(ns: int) -> datetime:
     """Convert OTLP nanoseconds-since-epoch to UTC datetime."""
-    return datetime.fromtimestamp(ns / 1e9, tz=timezone.utc)
+    return datetime.fromtimestamp(ns / 1e9, tz=UTC)
 
 
 def _classify_event_type(attrs: dict[str, Any], span_name: str) -> EventType:
@@ -103,7 +105,9 @@ def normalize_span(span: Any, resource_attrs: dict[str, Any]) -> CanonicalEvent 
         if "gen_ai.usage.output_tokens" in merged_attrs:
             output_payload["output_tokens"] = merged_attrs["gen_ai.usage.output_tokens"]
 
-        model_name = merged_attrs.get("gen_ai.request.model") or merged_attrs.get("llm.request.model")
+        model_name = merged_attrs.get("gen_ai.request.model") or merged_attrs.get(
+            "llm.request.model"
+        )
 
         latency_ms = None
         if span.end_time_unix_nano and span.start_time_unix_nano:
@@ -115,12 +119,20 @@ def normalize_span(span: Any, resource_attrs: dict[str, Any]) -> CanonicalEvent 
             span_id=span_id_hex,
             parent_span_id=parent_span_id_hex,
             event_type=_classify_event_type(merged_attrs, span.name),
-            timestamp=_ns_to_dt(span.start_time_unix_nano) if span.start_time_unix_nano else datetime.now(timezone.utc),
+            timestamp=(
+                _ns_to_dt(span.start_time_unix_nano)
+                if span.start_time_unix_nano
+                else datetime.now(UTC)
+            ),
             model_name=model_name,
             tenant_id=resource_attrs.get("tenant.id", "default"),
             input_payload=input_payload,
             output_payload=output_payload,
-            metadata={k: v for k, v in merged_attrs.items() if k.startswith(("gen_ai.", "llm.", "agent."))},
+            metadata={
+                k: v
+                for k, v in merged_attrs.items()
+                if k.startswith(("gen_ai.", "llm.", "agent."))
+            },
             cost_usd=None,
             latency_ms=latency_ms,
         )

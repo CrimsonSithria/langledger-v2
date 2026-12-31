@@ -21,6 +21,7 @@ so a single LLM call produces one LangLedger event with both prompt and
 completion captured.
 """
 from __future__ import annotations
+
 import logging
 import time
 from datetime import datetime, timezone
@@ -29,8 +30,7 @@ from uuid import UUID
 
 try:
     from langchain_core.callbacks import BaseCallbackHandler
-    from langchain_core.messages import BaseMessage
-    from langchain_core.outputs import LLMResult
+
     _LANGCHAIN_AVAILABLE = True
 except ImportError:
     _LANGCHAIN_AVAILABLE = False
@@ -202,7 +202,9 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         parent_run_id: UUID | None = None,
         **kwargs: Any,
     ) -> None:
-        input_payload = {"prompts": prompts} if self.capture_full_input else {"prompt_count": len(prompts)}
+        input_payload = (
+            {"prompts": prompts} if self.capture_full_input else {"prompt_count": len(prompts)}
+        )
         self._start(run_id, parent_run_id, input_payload)
 
     def on_chat_model_start(
@@ -217,7 +219,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         if self.capture_full_input:
             input_payload = {
                 "messages": [
-                    [{"type": getattr(m, "type", type(m).__name__), "content": getattr(m, "content", str(m))} for m in batch]
+                    [
+                        {
+                            "type": getattr(m, "type", type(m).__name__),
+                            "content": getattr(m, "content", str(m)),
+                        }
+                        for m in batch
+                    ]
                     for batch in messages
                 ],
             }
@@ -249,7 +257,14 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         except Exception as e:
             output_payload = {"_error_capturing_output": str(e)}
             model_name = None
-        self._emit("llm_call", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload, model_name=model_name)
+        self._emit(
+            "llm_call",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+            model_name=model_name,
+        )
 
     def on_llm_error(
         self,
@@ -260,7 +275,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         output_payload = {"_error": str(error), "_type": type(error).__name__}
-        self._emit("llm_call", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload)
+        self._emit(
+            "llm_call",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+        )
 
     def on_tool_start(
         self,
@@ -272,7 +293,10 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         tool_name = (serialized or {}).get("name") or "unknown_tool"
-        input_payload = {"tool": tool_name, "input": input_str if self.capture_full_input else "[redacted]"}
+        input_payload = {
+            "tool": tool_name,
+            "input": input_str if self.capture_full_input else "[redacted]",
+        }
         self._start(run_id, parent_run_id, input_payload)
 
     def on_tool_end(
@@ -284,7 +308,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         output_payload = {"output": output if self.capture_full_output else "[redacted]"}
-        self._emit("tool_call", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload)
+        self._emit(
+            "tool_call",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+        )
 
     def on_tool_error(
         self,
@@ -295,7 +325,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         output_payload = {"_error": str(error), "_type": type(error).__name__}
-        self._emit("tool_call", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload)
+        self._emit(
+            "tool_call",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+        )
 
     def on_chain_start(
         self,
@@ -309,7 +345,10 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         chain_name = (serialized or {}).get("name") or (serialized or {}).get("id", ["unknown"])[-1]
         # Chains can have nested children (LangGraph nodes especially). Only emit
         # the top-level chain by default to keep the audit trail readable.
-        input_payload = {"chain": str(chain_name), "inputs": inputs if self.capture_full_input else None}
+        input_payload = {
+            "chain": str(chain_name),
+            "inputs": inputs if self.capture_full_input else None,
+        }
         self._start(run_id, parent_run_id, input_payload)
 
     def on_chain_end(
@@ -321,7 +360,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         output_payload = {"outputs": outputs if self.capture_full_output else None}
-        self._emit("agent_decision", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload)
+        self._emit(
+            "agent_decision",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+        )
 
     def on_chain_error(
         self,
@@ -332,7 +377,13 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         output_payload = {"_error": str(error), "_type": type(error).__name__}
-        self._emit("agent_decision", run_id, parent_run_id, self._runs.get(run_id, {}).get("input", {}), output_payload)
+        self._emit(
+            "agent_decision",
+            run_id,
+            parent_run_id,
+            self._runs.get(run_id, {}).get("input", {}),
+            output_payload,
+        )
 
     def on_agent_action(
         self,
@@ -343,7 +394,11 @@ class LangledgerCallback(BaseCallbackHandler):  # type: ignore[misc]
         **kwargs: Any,
     ) -> None:
         # Agent decisions are part of a larger chain run — emit a quick decision marker
-        meta = {"agent_tool": getattr(action, "tool", None), "agent_log": getattr(action, "log", None)[:200] if getattr(action, "log", None) else None}
+        agent_log = getattr(action, "log", None)
+        meta = {
+            "agent_tool": getattr(action, "tool", None),
+            "agent_log": agent_log[:200] if agent_log else None,
+        }
         try:
             self.client.ingest(
                 trace_id=self._find_trace_id(parent_run_id or run_id) or new_trace_id(),

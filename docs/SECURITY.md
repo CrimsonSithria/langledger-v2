@@ -2,9 +2,9 @@
 
 ## Reporting
 
-Found a security issue? Email security@example.com (replace with real) or open
-a private security advisory on GitHub. Please DO NOT open a public issue for
-anything involving:
+Found a security issue? Please report it via a
+[GitHub private security advisory](https://github.com/CrimsonSithria/langledger-v2/security/advisories/new).
+Please DO NOT open a public issue for anything involving:
 - Authentication bypass
 - Hash chain forgery
 - Tenant isolation bypass

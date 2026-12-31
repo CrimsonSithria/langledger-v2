@@ -1,3 +1,3 @@
-from . import events, verify, otlp, ws
+from . import events, otlp, verify, ws
 
 __all__ = ["events", "verify", "otlp", "ws"]

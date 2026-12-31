@@ -1,9 +1,10 @@
 """Trace/span propagation via contextvars."""
 from __future__ import annotations
+
 import secrets
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 # OpenTelemetry-compatible: trace_id = 16 bytes / 32 hex chars; span_id = 8 bytes / 16 hex chars.
 _current_trace_id: ContextVar[str | None] = ContextVar("langledger_trace_id", default=None)
@@ -27,7 +28,10 @@ def current_span_id() -> str | None:
 
 
 @contextmanager
-def new_span(trace_id: str | None = None, parent_span_id: str | None = None) -> Iterator[tuple[str, str]]:
+def new_span(
+    trace_id: str | None = None,
+    parent_span_id: str | None = None,
+) -> Iterator[tuple[str, str]]:
     """
     Context manager that pushes a new (trace_id, span_id) onto the context.
 
@@ -41,7 +45,6 @@ def new_span(trace_id: str | None = None, parent_span_id: str | None = None) -> 
     Yields (trace_id, span_id).
     """
     tid = trace_id or _current_trace_id.get() or new_trace_id()
-    psid = parent_span_id if parent_span_id is not None else _current_span_id.get()
     sid = new_span_id()
     tid_token = _current_trace_id.set(tid)
     sid_token = _current_span_id.set(sid)

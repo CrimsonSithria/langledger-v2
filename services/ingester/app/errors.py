@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -15,11 +15,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 class ErrorEnvelope(BaseModel):
     """Consistent error shape across all endpoints."""
 
-    error_code: str  # machine-readable: "invalid_api_key" | "rate_limited" | "duplicate_event" | ...
+    error_code: str  # e.g. "invalid_api_key" | "rate_limited" | "duplicate_event"
     message: str  # human-readable summary
     detail: dict[str, Any] = Field(default_factory=dict)
     request_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 def _code_for_status(s: int) -> str:

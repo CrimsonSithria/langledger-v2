@@ -1,7 +1,7 @@
 """Verification router: per-event 3/4-layer audit and full chain audit."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -94,7 +94,7 @@ async def verify_chain(
         invalid_events=invalid_count,
         first_failure_index=first_failure,
         failures=failures,
-        verified_at=datetime.now(timezone.utc),
+        verified_at=datetime.now(UTC),
     )
 
 
@@ -223,5 +223,5 @@ async def verify_event(
         dev_mode=dev_mode,
         anchor_backend=anchor.name if not dev_mode else None,
         pending_public_anchor=False,
-        verified_at=datetime.now(timezone.utc),
+        verified_at=datetime.now(UTC),
     )

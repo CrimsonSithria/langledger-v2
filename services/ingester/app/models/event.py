@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from uuid import UUID, uuid4
@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class EventType(str, Enum):
+class EventType(str, Enum):  # noqa: UP042
     LLM_CALL = "llm_call"
     TOOL_CALL = "tool_call"
     AGENT_DECISION = "agent_decision"
@@ -49,8 +49,8 @@ class CanonicalEvent(BaseModel):
     def _ensure_utc(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
             raise ValueError("timestamp must be timezone-aware")
-        if value.utcoffset() != timezone.utc.utcoffset(value):
-            value = value.astimezone(timezone.utc)
+        if value.utcoffset() != UTC.utcoffset(value):
+            value = value.astimezone(UTC)
         return value
 
 

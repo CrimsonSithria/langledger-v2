@@ -1,8 +1,10 @@
 """WebSocket /ws/events — broadcast newly-ingested events to all connected clients."""
 from __future__ import annotations
+
 import asyncio
 import logging
 from typing import Any
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger(__name__)

@@ -63,7 +63,7 @@ Legend: ✅ shipped · 🚧 planned
 **Boot the stack**
 
 ```bash
-git clone https://github.com/CrimsonSithira/langledger-v2.git
+git clone https://github.com/CrimsonSithria/langledger-v2.git
 cd langledger-v2
 make setup        # install deps, create .env, prep SDK + portal
 make up           # docker compose up — Postgres + ingester + portal
@@ -359,6 +359,6 @@ The MIT choice is deliberate: regulated industries should be able to fork, audit
 
 ## Author
 
-**CrimsonSithira** · [github.com/CrimsonSithira](https://github.com/CrimsonSithira)
+**CrimsonSithira** · [github.com/CrimsonSithria](https://github.com/CrimsonSithria)
 
 LangLedger v2 is built toward the EU AI Act Article 12 enforcement window. Feedback, issues, and design critique very welcome.

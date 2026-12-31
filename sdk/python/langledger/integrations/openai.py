@@ -21,6 +21,7 @@ Streaming responses are NOT yet audited (the first delta token wouldn't have
 the full completion). Non-streaming calls work fully.
 """
 from __future__ import annotations
+
 import logging
 import time
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ except ImportError:
     _OPENAI_AVAILABLE = False
 
 from ..client import LangledgerClient
-from ..context import new_span_id, current_trace_id, new_trace_id
+from ..context import current_trace_id, new_span_id, new_trace_id
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,8 @@ logger = logging.getLogger(__name__)
 def _require_openai() -> None:
     if not _OPENAI_AVAILABLE:
         raise ImportError(
-            "openai not installed. Install with `pip install langledger[openai]` or `pip install openai`."
+            "openai not installed. Install with `pip install langledger[openai]` "
+            "or `pip install openai`."
         )
 
 
@@ -53,11 +55,11 @@ def _serialize_messages(messages: Any) -> list[dict]:
     on assistant messages. Dropping tool_calls would silently lie about what
     the assistant actually said in tool-calling flows.
     """
-    _DROP = {"_request_id"}
+    _drop = {"_request_id"}
     out: list[dict] = []
     for m in messages or []:
         if isinstance(m, dict):
-            out.append({k: v for k, v in m.items() if k not in _DROP})
+            out.append({k: v for k, v in m.items() if k not in _drop})
         else:
             try:
                 out.append(m.model_dump())
@@ -123,7 +125,13 @@ def _ingest_after(
 class _AuditedChatCompletions:
     """Proxy for openai_client.chat.completions that audits create()."""
 
-    def __init__(self, inner: Any, ll_client: LangledgerClient, tenant_id: str | None, base_metadata: dict):
+    def __init__(
+        self,
+        inner: Any,
+        ll_client: LangledgerClient,
+        tenant_id: str | None,
+        base_metadata: dict,
+    ):
         self._inner = inner
         self._ll = ll_client
         self._tenant_id = tenant_id
@@ -165,7 +173,13 @@ class _AuditedChatCompletions:
 
 
 class _AuditedAsyncChatCompletions:
-    def __init__(self, inner: Any, ll_client: LangledgerClient, tenant_id: str | None, base_metadata: dict):
+    def __init__(
+        self,
+        inner: Any,
+        ll_client: LangledgerClient,
+        tenant_id: str | None,
+        base_metadata: dict,
+    ):
         self._inner = inner
         self._ll = ll_client
         self._tenant_id = tenant_id
@@ -218,7 +232,14 @@ class _AuditedAsyncChatCompletions:
 
 
 class _ChatProxy:
-    def __init__(self, inner: Any, ll: LangledgerClient, tenant_id: str | None, meta: dict, is_async: bool):
+    def __init__(
+        self,
+        inner: Any,
+        ll: LangledgerClient,
+        tenant_id: str | None,
+        meta: dict,
+        is_async: bool,
+    ):
         self._inner = inner
         completions_cls = _AuditedAsyncChatCompletions if is_async else _AuditedChatCompletions
         self.completions = completions_cls(inner.completions, ll, tenant_id, meta)
@@ -234,7 +255,14 @@ class _LangledgerOpenAIWrapper:
     everything else (.embeddings, .images, .files, etc.) untouched.
     """
 
-    def __init__(self, inner: Any, ll: LangledgerClient, tenant_id: str | None, metadata: dict, is_async: bool):
+    def __init__(
+        self,
+        inner: Any,
+        ll: LangledgerClient,
+        tenant_id: str | None,
+        metadata: dict,
+        is_async: bool,
+    ):
         self._inner = inner
         self._is_async = is_async
         self.chat = _ChatProxy(inner.chat, ll, tenant_id, metadata, is_async=is_async)
@@ -256,7 +284,8 @@ def wrap(
     Detects sync vs async automatically by checking the class name.
     """
     _require_openai()
-    is_async = openai_client.__class__.__name__.startswith("Async") or "Async" in openai_client.__class__.__name__
+    cls_name = openai_client.__class__.__name__
+    is_async = cls_name.startswith("Async") or "Async" in cls_name
     return _LangledgerOpenAIWrapper(
         openai_client, langledger_client,
         tenant_id=tenant_id, metadata=dict(metadata or {}),

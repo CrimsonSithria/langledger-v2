@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -175,6 +175,6 @@ async def public_verify(
         anchor_receipt=anchor_receipt_resp,
         dev_mode=dev_mode,
         anchor_backend=anchor.name if not dev_mode else None,
-        verified_at=datetime.now(timezone.utc),
+        verified_at=datetime.now(UTC),
         portal_share_url=None,
     )

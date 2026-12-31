@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
@@ -17,20 +16,20 @@ router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
 class CreateApiKeyRequest(BaseModel):
     tenant_id: str = Field(min_length=1, max_length=64)
-    name: Optional[str] = Field(default=None, max_length=200)
-    scope: Optional[dict] = None
-    expires_at: Optional[datetime] = None
+    name: str | None = Field(default=None, max_length=200)
+    scope: dict | None = None
+    expires_at: datetime | None = None
 
 
 class CreateApiKeyResponse(BaseModel):
     id: str
     tenant_id: str
-    name: Optional[str]
+    name: str | None
     api_key: str = Field(
         description="Raw API key — shown ONCE at creation. Store it securely."
     )
     created_at: datetime
-    expires_at: Optional[datetime]
+    expires_at: datetime | None
 
 
 @router.post(

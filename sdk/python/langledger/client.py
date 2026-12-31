@@ -1,5 +1,6 @@
 """LangledgerClient — HTTP wrapper for the v2 ingester."""
 from __future__ import annotations
+
 import logging
 import os
 from datetime import datetime, timezone
@@ -20,7 +21,7 @@ class FailMode(str, Enum):
 
 
 def _format_timestamp(dt: datetime) -> str:
-    """ISO 8601 UTC with microsecond precision and Z suffix. Matches the ingester's canonicalizer."""
+    """ISO 8601 UTC with microsecond precision and Z suffix (matches ingester)."""
     if dt.tzinfo is None:
         raise ValidationError("timestamp must be timezone-aware (UTC)")
     dt_utc = dt.astimezone(timezone.utc)
@@ -64,7 +65,9 @@ class LangledgerClient:
             headers["x-langledger-api-key"] = self.api_key
         self._headers = headers
         self._client = _client or httpx.Client(timeout=self._timeout, headers=headers)
-        self._async_client = _async_client or httpx.AsyncClient(timeout=self._timeout, headers=headers)
+        self._async_client = _async_client or httpx.AsyncClient(
+            timeout=self._timeout, headers=headers
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -72,13 +75,13 @@ class LangledgerClient:
     async def aclose(self) -> None:
         await self._async_client.aclose()
 
-    def __enter__(self) -> "LangledgerClient":
+    def __enter__(self) -> LangledgerClient:
         return self
 
     def __exit__(self, *exc) -> None:
         self.close()
 
-    async def __aenter__(self) -> "LangledgerClient":
+    async def __aenter__(self) -> LangledgerClient:
         return self
 
     async def __aexit__(self, *exc) -> None:
@@ -194,7 +197,7 @@ class LangledgerClient:
     _TRANSPORT_EXC = (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteError, httpx.ConnectTimeout)
 
     def get_event(self, event_id: str | UUID) -> dict[str, Any]:
-        """GET /v1/events/{event_id}. Raises IngestError on non-2xx, NetworkError on transport fault."""
+        """GET /v1/events/{event_id}. Raises IngestError or NetworkError on failure."""
         try:
             resp = self._client.get(f"{self.url}/v1/events/{event_id}")
         except self._TRANSPORT_EXC as e:

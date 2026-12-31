@@ -20,8 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import Depends, HTTPException, Request, status
@@ -36,7 +35,7 @@ from .db.schema import ApiKey
 logger = structlog.get_logger("langledger.auth")
 
 API_KEY_HEADER = "x-langledger-api-key"
-ADMIN_SECRET_HEADER = "x-admin-secret"
+ADMIN_SECRET_HEADER = "x-admin-secret"  # noqa: S105
 API_KEY_PREFIX = "ll_live_"
 
 
@@ -46,7 +45,7 @@ class ApiKeyContext(BaseModel):
     tenant_id: str
     scopes: dict = Field(default_factory=lambda: {"ingest": True, "read": True})
     is_dev_bypass: bool = False
-    api_key_id: Optional[str] = None
+    api_key_id: str | None = None
 
 
 def hash_api_key(raw: str) -> str:
@@ -79,10 +78,10 @@ async def verify_api_key(session: AsyncSession, raw_key: str) -> ApiKey | None:
     if not row.is_active:
         return None
     if row.expires_at is not None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         exp = row.expires_at
         if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
+            exp = exp.replace(tzinfo=UTC)
         if exp <= now:
             return None
     # Best-effort touch — never block auth on this.
@@ -90,7 +89,7 @@ async def verify_api_key(session: AsyncSession, raw_key: str) -> ApiKey | None:
         await session.execute(
             update(ApiKey)
             .where(ApiKey.id == row.id)
-            .values(last_used_at=datetime.now(timezone.utc))
+            .values(last_used_at=datetime.now(UTC))
         )
     except Exception:
         logger.warning("api_key.last_used_update_failed", api_key_id=str(row.id))
